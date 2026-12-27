@@ -1,29 +1,23 @@
-name: Publish verified Messenger Android Alpha 68
+name: Verify Messenger Android Alpha 68
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths: ['.github/workflows/verify-alpha68.yml']
-permissions: {}
-concurrency:
-  group: publish-android-alpha68
-  cancel-in-progress: false
+permissions:
+  contents: read
 jobs:
-  verify-and-publish:
-    if: >-
-      github.event.repository.id == 1513839886 &&
-      github.repository == 'VellivexSecure/android-downloads' &&
-      github.ref == 'refs/heads/main' &&
-      github.actor == 'VellivexMessenger' &&
-      github.event.before == 'f41b3ec2ffbc5a4c0347f54bd7095a48f6957f73'
+  verify:
+    if: github.event.repository.id == 1513839886 && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: write
+    timeout-minutes: 12
     steps:
-      - name: Prepare fixed Alpha 68 publisher and verifier
+      - name: Verify locked prereleases, public downloads, package, signer and source
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          cat > verify.py <<'VELLIVEX'
+          python3 -IB - <<'VELLIVEX'
           """Verify the exact Vellivex Messenger Alpha 68 installer and corresponding GPL source."""
           import hashlib
           import json
@@ -67,12 +61,8 @@ jobs:
           def run(*args):
               return subprocess.check_output(args)
 
-          def api(path, data=None):
-              cmd = ["gh", "api", BASE + path]
-              if data is None:
-                  return json.loads(run(*cmd))
-              method = "POST" if path == "/releases" else "PATCH"
-              return json.loads(subprocess.check_output(cmd + ["-X", method, "--input", "-"], input=json.dumps(data).encode()))
+          def api(path):
+              return json.loads(run("gh","api",BASE+path))
 
           def verify_bytes(payload, length, digest):
               require(len(payload) == length and hashlib.sha256(payload).hexdigest() == digest, "File integrity mismatch")
@@ -100,7 +90,7 @@ jobs:
                   require(hashlib.sha256(checker).hexdigest()=="9e70befbde0f5040bc426e7c45d431b28113fcf9e82cd2bd2c5b39fb7cea28a6","Update checker")
               print("Alpha",number,"verified APK",apk_spec[2],"bytes",apk_spec[3],"and source",source_spec[2],"bytes",source_spec[3],flush=True)
               sdk = Path(os.environ["ANDROID_HOME"]) / "build-tools"
-              # Check the final installer with official Android build-tools before publishing.
+              # Check the final installer with official Android build-tools for the published file.
               tools = sdk / "36.0.0"
               require((tools / "apksigner").is_file(), "Android SDK build-tools 36.0.0 required")
               print("Android SDK build-tools", tools.name, flush=True)
@@ -148,7 +138,7 @@ jobs:
                   tag,name,size,digest=spec[:4]
                   item=api("/releases/tags/"+tag)
                   asset=matches(item,spec[:4],False)
-                  require(item["target_commitish"]==os.environ.get("VERIFIED_REF",os.environ["GITHUB_SHA"]),"Release target")
+                  require(item["target_commitish"]=="439777d08e4ca7a3ccfbe1728848324a966dbc1e","Release target")
                   if download:
                       path=where(spec)
                       path.parent.mkdir(exist_ok=True)
@@ -158,177 +148,13 @@ jobs:
                   print("Verified locked prerelease and file",tag,name,size,digest,flush=True)
 
 
-          PREVIOUS = [["source-v0.1.0-alpha67", "V-Security-Source.zip", 6344482, "0109f8506204222ffa98ffc3bcfd2ae5cfab95ce8a618f26426256b35af31639"], ["messenger-v0.1.0-alpha67", "Vellivex-Messenger-0.1.0-alpha67-universal.apk", 156062082, "76645eb0caf6a0782356a3e793627b8f1f4d2651cd462a061d8106e606e0f758"]]
-
-          # Recreate two previously tested files byte for byte from public data.
-          # This job never builds or signs. No private keys are stored here.
-          import base64,bz2,io,struct,zlib,tempfile
-          H = lambda x: hashlib.sha256(x).hexdigest()
-
-          def apply_bsdiff(original, patch):
-              # BSDIFF40 has three bzip2 streams. The expected new DEX is pinned below.
-              def offset(buf):
-                  require(len(buf) == 8,"Truncated offset")
-                  x=int.from_bytes(buf,"little")
-                  return x if x<2**63 else -(x-2**63)
-              require(patch[:8]==b"BSDIFF40","Patch format")
-              c,d,n=(offset(patch[i:i+8]) for i in (8,16,24))
-              require(c>0 and d>0 and n==15019396,"Patch length")
-              control=io.BytesIO(bz2.decompress(patch[32:32+c]))
-              diffs=io.BytesIO(bz2.decompress(patch[32+c:32+c+d]))
-              extra=io.BytesIO(bz2.decompress(patch[32+c+d:]))
-              out=bytearray()
-              pos=0
-              while len(out)<n:
-                  a,b,step=(offset(control.read(8)) for _ in range(3))
-                  require(0<=a and 0<=b and len(out)+a+b<=n,"Patch bounds")
-                  x=diffs.read(a)
-                  y=extra.read(b)
-                  require(len(x)==a and len(y)==b,"Truncated bytes")
-                  if 0<=pos and pos+a<=len(original):
-                      out.extend((l+r)&255 for l,r in zip(original[pos:pos+a],x))
-                  else:
-                      out.extend((l+(original[j] if 0<=j<len(original) else 0))&255 for j,l in enumerate(x,pos))
-                  out.extend(y)
-                  pos+=a+step
-              return bytes(out)
-
-          def apply_zstd(original, patch):
-              with tempfile.TemporaryDirectory() as folder:
-                  source=Path(folder)/"base"
-                  source.write_bytes(original)
-                  return subprocess.check_output(["zstd","-q","-d","--long=28","--patch-from="+str(source),"-c","-"],input=patch)
-
-          def prepare(raw):
-              packed=base64.b64decode(b"".join(raw.split()),validate=True)
-              verify_bytes(packed,1623830,"47d185b6674425327ce378816768bc81b8404889df29aa9b7af2602923ce8a0b")
-              stream=io.BytesIO(packed)
-              require(stream.readline()==b"Vellivex Android 68\n","Transfer header")
-              def part():
-                  n,=struct.unpack(">I",stream.read(4))
-                  return stream.read(n)
-              src_patch,dex_patch,apk_patch=part(),part(),part()
-              require(not stream.read(),"Unexpected data")
-              src,apk=[where(s).read_bytes() for s in PREVIOUS]
-              for raw,spec in zip((src,apk),PREVIOUS):
-                  verify_bytes(raw,*spec[2:4])
-              new_source=apply_zstd(src,src_patch)
-              with zipfile.ZipFile(io.BytesIO(apk)) as old:
-                  dex=apply_bsdiff(old.read("classes5.dex"),dex_patch)
-              require(H(dex)=="48e045083901224a254d4ce407b858acdfa6a3114a7bb20ae6cbf62103497621","DEX")
-              packed_dex=zlib.compress(dex)[2:-4]
-              require(H(packed_dex)=="70e54c2dfa6ac598296558c375f35ca9d75e7d269d295b67a71c0f31702ab2e3","ZIP encoding")
-              new_apk=apply_zstd(apk+packed_dex,apk_patch)
-              for raw,spec in zip((new_source,new_apk),FILES):
-                  verify_bytes(raw,*spec[2:4])
-                  path=where(spec)
-                  path.parent.mkdir(exist_ok=True)
-                  with path.open("xb") as fp:
-                      fp.write(raw)
-              with zipfile.ZipFile(io.BytesIO(src)) as orig,zipfile.ZipFile(io.BytesIO(new_source)) as final:
-                  require(set(orig.namelist())<=set(final.namelist()),"Missing source file")
-                  changes=sorted(n for n in final.namelist() if n not in orig.namelist() or orig.read(n)!=final.read(n))
-                  require(len(changes)==30 and H("\n".join(changes).encode())=="dc2d7e3e559b9fc7af667facab147056235c84671070b6eae1a5aa42488ababe","Unexpected source changes")
-                  for n in final.namelist():
-                      require(n.startswith("v-security-suite/") and ".." not in n.split("/"),"Unexpected path")
-              with zipfile.ZipFile(io.BytesIO(apk)) as old,zipfile.ZipFile(io.BytesIO(new_apk)) as new:
-                  require(set(old.namelist())==set(new.namelist()) and {n for n in old.namelist() if old.read(n)!=new.read(n)}=={"assets/dexopt/baseline.profm","assets/dexopt/baseline.prof","AndroidManifest.xml","classes5.dex"},"Unexpected APK entries")
-                  require(H(new.read("assets/vguard-indicators-v1.txt"))=="dfb7202d5bc45fa79aa88f544fcd9b467b9dd2dbc1b580c20e723a09e65451e3","VGuard")
-              t=Path(os.environ["ANDROID_HOME"])/"build-tools/36.0.0/aapt"
-              def manifest(path):
-                  return run(t,"dump","xmltree",path,"AndroidManifest.xml")
-              before=manifest(where(PREVIOUS[1])).replace(b"0x10)0x43\n",b"0x10)0x44\n",1).replace(b"0.1.0-alpha67",b"0.1.0-alpha68")
-              require(before==manifest(where(FILES[1])),"Unexpected manifest changes")
-              print("All native libraries and permissions match Alpha 67. Only the version differs in the manifest.",flush=True)
-              validate_files(68,FILES[0],FILES[1])
-
-          def assemble():
-              for row in PREVIOUS:
-                  path=where(row)
-                  path.parent.mkdir(exist_ok=True)
-                  file=downloaded(PROJECT+"/releases/download/"+row[0]+"/"+row[1])
-                  verify_bytes(file,*row[2:4])
-                  with path.open("xb") as fout:
-                      fout.write(file)
-              base="https://raw.githubusercontent.com/"+REPO+"/f41b3ec2ffbc5a4c0347f54bd7095a48f6957f73/.github/releases/alpha68-"
-              parts=[downloaded(base+str(index)+".txt") for index in (1,2,3)]
-              prepare(b"\n".join(parts))
-
-          def existing():
-              releases = api("/releases?per_page=100")
-              prior=PREVIOUS+[["source-v0.1.0-alpha66", "V-Security-Source.zip", 6328019, "6dfdcc266abe67fcebf29b725760ba341dedceabf960e2f9dd79fd2c912e1f45"], ["messenger-v0.1.0-alpha66", "Vellivex-Messenger-0.1.0-alpha66-universal.apk", 156045698, "6d05be7cd2edc754d06d3f9ddc88f5d7a3753af2dcdf10fd5a77086518a08212"]]
-              allowed=TAGS|{row[0] for row in prior}
-              require(4<=len(releases)<=6 and all(item["tag_name"] in allowed for item in releases),"Review target")
-              for row in prior:
-                  found=[r for r in releases if r["tag_name"]==row[0]]
-                  require(len(found)==1,"Previous release missing")
-                  matches(found[0],row,False)
-              return releases
-
-          def publish(spec, title, notes):
-              tag,name,size,digest = spec
-              found = [r for r in existing() if r["tag_name"] == tag]
-              require(len(found) <= 1, "Ambiguous release")
-              if found:
-                  release = found[0]
-                  if not release["draft"]:
-                      matches(release,spec,False)
-                      require(release['target_commitish']==os.environ['GITHUB_SHA'], 'Previous publication')
-                      print("Already published and verified", tag)
-                      return
-                  require(isbot(release["author"]) and release["target_commitish"] == os.environ["GITHUB_SHA"]
-                          and release["body"].strip() == notes.strip() and release["prerelease"] is True, "Other draft")
-              else:
-                  require(not run("git","ls-remote","--tags",PROJECT+".git","refs/tags/"+tag).strip(), "Tag exists")
-                  release = api("/releases",dict(tag_name=tag,name=title,body=notes,draft=True,prerelease=True,
-                                                make_latest="false",target_commitish=os.environ["GITHUB_SHA"]))
-              path = "/releases/"+str(int(release["id"]))
-              if not release["assets"]:
-                  run("gh","release","upload",tag,str(where(spec)),"--repo",REPO)
-              staged = api(path)
-              asset = matches(staged,spec,True)
-              require(staged["target_commitish"] == os.environ["GITHUB_SHA"] and staged["body"].strip() == notes.strip(), "Draft changed")
-              raw = run("gh","api","-H","Accept: application/octet-stream",BASE+"/releases/assets/"+str(int(asset["id"])))
-              verify_bytes(raw,size,digest)
-              print("Verified draft by downloading all bytes",tag,flush=True)
-              api(path,dict(draft=False,prerelease=True,make_latest="false"))
-              for attempt in range(12):
-                  live = api(path)
-                  if live.get("immutable") is True:
-                      break
-                  time.sleep(5)
-              matches(live,spec,False)
-              print("Confirmed immutable publication",live["html_url"],flush=True)
-
-
-
           if __name__=="__main__":
-              require(REPO=="VellivexSecure/android-downloads" and os.environ["GITHUB_REPOSITORY_ID"]=="1513839886" and os.environ["GITHUB_REF"]=="refs/heads/main" and os.environ["GITHUB_ACTOR"]=="VellivexMessenger","Unexpected repository, branch or publisher")
-              mode=sys.argv[1]
-              if mode=="verify":
-                  assemble()
-              elif mode=="publish":
-                  require(api("/git/ref/heads/main")["object"]["sha"]==os.environ["GITHUB_SHA"],"The release branch has changed")
-                  for row in FILES:
-                      verify_bytes(where(row).read_bytes(),*row[2:4])
-                  for row in FILES:
-                      publish(row[:4],row[4],row[5])
-              elif mode=="public":
-                  check_live()
-                  for row in FILES:
-                      url=PROJECT+"/releases/download/"+row[0]+"/"+row[1]
-                      verify_bytes(downloaded(url),*row[2:4])
-                      print("Anonymous download verified",row[0],row[1],row[2],row[3],flush=True)
-              else:
-                  raise RuntimeError("Unexpected operation")
+              require(REPO=="VellivexSecure/android-downloads" and os.environ["GITHUB_REPOSITORY_ID"]=="1513839886","Wrong repository")
+              check_live(True)
+              validate_files(68,*FILES)
+              feed=downloaded("https://raw.githubusercontent.com/"+REPO+"/439777d08e4ca7a3ccfbe1728848324a966dbc1e/vguard/vguard-indicators-v1.txt")
+              verify_bytes(feed,130372,"dfb7202d5bc45fa79aa88f544fcd9b467b9dd2dbc1b580c20e723a09e65451e3")
+              with zipfile.ZipFile(where(FILES[1])) as apk:
+                  require(feed==apk.read("assets/vguard-indicators-v1.txt"),"The reference list has changed since Alpha 68")
+              print("Signed VGuard snapshot matches Alpha 68")
           VELLIVEX
-      - name: Verify Alpha 68 package, Android v2 and v3 certificate, size, SHA-256 and source
-        run: python3 -IB verify.py verify
-      - name: Publish corresponding source first and the verified universal installer second
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -IB verify.py publish
-      - name: Check immutable prereleases and download both files without signing in
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -IB verify.py public

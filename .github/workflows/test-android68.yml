@@ -54,7 +54,9 @@ jobs:
           avd="$ANDROID_AVD_HOME/test68.avd"
           avdmanager create avd -f -n test68 -k "$image" -d pixel_6 -p "$avd" <<<no
           test -s "$avd/config.ini"
-          printf 'avd.ini.encoding=UTF-8\\npath=%s\\ntarget=android-35\\n' "$avd" > "$ANDROID_AVD_HOME/test68.ini"
+          printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$avd" > "$ANDROID_AVD_HOME/test68.ini"
+          grep -Fx "path=$avd" "$ANDROID_AVD_HOME/test68.ini"
+          grep -E '^abi.type[ ]*=[ ]*x86_64' "$avd/config.ini"
           emulator -list-avds | grep -Fx test68
           adb start-server
           emulator -avd test68 -no-window -gpu swiftshader -no-audio -no-boot-anim -no-snapshot -no-metrics -camera-back none -camera-front none -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
@@ -62,7 +64,7 @@ jobs:
           booted=false
           for step in {1..120}; do
             kill -0 "$pid" 2>/dev/null || break
-            if timeout 4s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\\r' | grep -qx 1; then
+            if timeout 4s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | grep -qx 1; then
               booted=true
               break
             fi

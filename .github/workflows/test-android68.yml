@@ -26,9 +26,14 @@ jobs:
           grep -E 'test_unix_socket_is_private.* ok$' "$RUNNER_TEMP/mailbox.log"
           fetch messenger-v0.1.0-alpha67/Vellivex-Messenger-0.1.0-alpha67-universal.apk old.apk 76645eb0caf6a0782356a3e793627b8f1f4d2651cd462a061d8106e606e0f758
           fetch messenger-v0.1.0-alpha68/Vellivex-Messenger-0.1.0-alpha68-universal.apk new.apk e260536330e507dab0a597ed8bc5517ef601f3378e57e50693a706c9a7e874ac
-          signer=$(find "$ANDROID_HOME"/build-tools/ -name apksigner | sort -V | tail -1)
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          test -x "$signer"
           for apk in old.apk new.apk; do
-            "$signer" verify --print-certs "$apk" | grep -F 'Signer #1 certificate SHA-256 digest: 3aac05cadcd0cb90dff2474118586d537ce45cf177f237aa90a84a6ed3400df2'
+            "$signer" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/cert.txt"
+            grep -Fx 'Number of signers: 1' "$RUNNER_TEMP/cert.txt"
+            grep -Fx 'Signer #1 certificate SHA-256 digest: 3aac05cadcd0cb90dff2474118586d537ce45cf177f237aa90a84a6ed3400df2' "$RUNNER_TEMP/cert.txt"
+            grep -Fx 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/cert.txt"
+            grep -Fx 'Verified using v3 scheme (APK Signature Scheme v3): true' "$RUNNER_TEMP/cert.txt"
           done
       - name: Start an empty Android 15 emulator without app accounts
         shell: bash
@@ -37,7 +42,8 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           test -c /dev/kvm
           if [[ ! -w /dev/kvm ]]; then
-            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
           fi
           image='system-images;android-35;default;x86_64'
           sdkmanager --install 'platform-tools' 'emulator' "$image" > "$RUNNER_TEMP/sdk.log" || { tail -c 800 "$RUNNER_TEMP/sdk.log"; exit 1; }

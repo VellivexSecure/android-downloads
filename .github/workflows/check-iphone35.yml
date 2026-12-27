@@ -1,0 +1,95 @@
+name: Check Messenger for iPhone build 35
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/check-iphone35.yml']
+permissions: {}
+concurrency:
+  group: iphone-35
+  cancel-in-progress: false
+jobs:
+  iphone:
+    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger'
+    runs-on: macos-15
+    timeout-minutes: 138
+    steps:
+      - name: Fetch the public source without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 150 https://github.com/VellivexSecure/android-downloads/releases/download/source-v0.1.0-alpha69/V-Security-Source.zip -o source.zip
+          echo '2d3a87e289741f93349405e71c7eac8e6c15cf7a47fd79d8635d04ff863b1c79  source.zip' | shasum -a 256 -c -
+          unzip -q source.zip
+          python3 - <<'PYTHON'
+          import os, re, pathlib
+          choices = []
+          for path in pathlib.Path('/Applications').glob('Xcode_26*.app'):
+              if re.fullmatch(r'Xcode_26(?:[.][0-9]+)*[.]app',path.name):
+                  choices.append((tuple(map(int,path.stem[6:].split('.'))),path))
+          if not choices:
+              raise SystemExit('Xcode 26 missing')
+          with open(os.environ['GITHUB_ENV'],'a') as out:
+              print('DEVELOPER_DIR='+str(max(choices)[1] / 'Contents/Developer'),file=out)
+          PYTHON
+
+      - name: Verify pinned inputs and generate the project
+        timeout-minutes: 7
+        working-directory: v-security-suite
+        run: bash apps/messenger/ios/Scripts/ci.sh prepare
+      - name: Compile Messenger, keyboard and iPhone tests
+        id: simulator
+        timeout-minutes: 23
+        working-directory: v-security-suite
+        run: bash apps/messenger/ios/Scripts/ci.sh build
+      - name: Run all VGuard checks without service fixtures
+        timeout-minutes: 24
+        working-directory: v-security-suite
+        run: bash apps/messenger/ios/Scripts/ci.sh vguard
+      - name: Check Android, Chromium and disposable server peers
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        timeout-minutes: 32
+        working-directory: v-security-suite
+        run: bash apps/messenger/ios/Scripts/ci.sh peers
+      - name: Run XCTest cross-platform exchanges and verify first launch
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        timeout-minutes: 51
+        working-directory: v-security-suite
+        run: bash apps/messenger/ios/Scripts/ci.sh test
+
+  device:
+    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger'
+    runs-on: macos-15-intel
+    timeout-minutes: 70
+    steps:
+      - name: Fetch the public source without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 150 https://github.com/VellivexSecure/android-downloads/releases/download/source-v0.1.0-alpha69/V-Security-Source.zip -o source.zip
+          echo '2d3a87e289741f93349405e71c7eac8e6c15cf7a47fd79d8635d04ff863b1c79  source.zip' | shasum -a 256 -c -
+          unzip -q source.zip
+          python3 - <<'PYTHON'
+          import os, re, pathlib
+          choices = []
+          for path in pathlib.Path('/Applications').glob('Xcode_26*.app'):
+              if re.fullmatch(r'Xcode_26(?:[.][0-9]+)*[.]app',path.name):
+                  choices.append((tuple(map(int,path.stem[6:].split('.'))),path))
+          if not choices:
+              raise SystemExit('Xcode 26 missing')
+          with open(os.environ['GITHUB_ENV'],'a') as out:
+              print('DEVELOPER_DIR='+str(max(choices)[1] / 'Contents/Developer'),file=out)
+          PYTHON
+
+      - name: Verify pinned inputs and generate the project
+        timeout-minutes: 7
+        working-directory: v-security-suite
+        run: bash apps/messenger/ios/Scripts/ci.sh prepare
+      - name: Verify the unsigned arm64 iPhone application
+        timeout-minutes: 30
+        working-directory: v-security-suite
+        run: bash apps/messenger/ios/Scripts/device.sh
+      - name: Verify the unsigned Xcode Personal Team project
+        timeout-minutes: 26
+        working-directory: v-security-suite
+        run: python3 -B apps/messenger/ios/Scripts/personal.py --prepared

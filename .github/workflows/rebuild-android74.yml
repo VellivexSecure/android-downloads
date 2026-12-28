@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   android:
-    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger' && github.event.before == '93d92cd403ead07f8fd770e12974d871efa0b8cf'
+    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger' && github.event.before == 'f75c122e751a42b0f9b0cbc756c2e8730952fb68'
     runs-on: ubuntu-24.04
     timeout-minutes: 48
     steps:
@@ -107,7 +107,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
 
-      - name: Confirm identical code and prepare encrypted verification records
+      - name: Verify full digest and fifteen components including the sixth DEX
         shell: bash
         run: |
           set -euo pipefail
@@ -147,18 +147,24 @@ jobs:
           root=P('v-security-suite/apps/messenger/android')
           app=root/'app/build'
           apk=app/'outputs/apk/release/app-release-unsigned.apk'
-          expected={'classes.dex': '2cc55cb861e002f4caf47a295ce41ee3d124497dcc9d56d62c8dd4dbb0e969fc', 'classes2.dex': '89f3972aaecf8d37c57b6483b0e12749bd8b225a6042a134f56002da4e1942ac', 'lib/arm64-v8a/libandroidx.graphics.path.so': '41e9a793c43a0f4fddb19e33f346bace464f30f888ba7b9eaf96294ea115bfb6', 'lib/arm64-v8a/libjnidispatch.so': 'abc26e994517bcaa3309acdb0a27373864086c7569c89d3087b8626fada9ef06', 'lib/arm64-v8a/libmatrix_sdk_ffi.so': 'ab78268c932792091e8431709b6c21d452ee4579e63a474d77e2e592aad5ca22', 'lib/arm64-v8a/libsignal_jni.so': 'ff41a417042b87760dfe82e26a780885a7e4ffdc7fe8191abf0ec93ee5f08eef', 'lib/x86_64/libandroidx.graphics.path.so': '4e56c996f13670e70082658de7880c4020eabf4f25e43387f88ed78a713fc9f0', 'lib/x86_64/libjnidispatch.so': '3809247e9b804a05ed8377b87d545cf5b5e97f960f75e725bc8497b40260e417', 'lib/x86_64/libmatrix_sdk_ffi.so': '43389d1ca31baf356c31248ad79bbf0b8f2067975890c240d89c7376f02d3dde', 'lib/x86_64/libsignal_jni.so': 'd92da843d9c10336d50f2e8858d6bd4bbd5f8dee8a0369e9eb83c32d224bca59'}
+          assert sha(apk.read_bytes())=='8b3dd2f4aac0afa7743d429d8658595d95e4ab21beb5219f1afe50317b042e16'
+          expected={'classes.dex': '2cc55cb861e002f4caf47a295ce41ee3d124497dcc9d56d62c8dd4dbb0e969fc', 'classes2.dex': '89f3972aaecf8d37c57b6483b0e12749bd8b225a6042a134f56002da4e1942ac', 'classes3.dex': 'fe73059aee6535083d138b7f29c6e1919d85c91e6b2b2610d4607491528ce16f', 'classes4.dex': '94bda462b6e91a1ec54215539ffe29db2ae5f1be890fe9cb55c7896c5e9d63e7', 'classes5.dex': '0b837b49dce16e063379ee81a3e35cbd261f9bdfafe25c9dbebbfd2d16639b15', 'classes6.dex': '44ffe0db30fa985ec532c71a9429ab3fd1895783215fe77dd4a309d3099b0c7d', 'lib/arm64-v8a/libandroidx.graphics.path.so': '41e9a793c43a0f4fddb19e33f346bace464f30f888ba7b9eaf96294ea115bfb6', 'lib/arm64-v8a/libjnidispatch.so': 'abc26e994517bcaa3309acdb0a27373864086c7569c89d3087b8626fada9ef06', 'lib/arm64-v8a/libmatrix_sdk_ffi.so': 'ab78268c932792091e8431709b6c21d452ee4579e63a474d77e2e592aad5ca22', 'lib/arm64-v8a/libsignal_jni.so': 'ff41a417042b87760dfe82e26a780885a7e4ffdc7fe8191abf0ec93ee5f08eef', 'lib/x86_64/libandroidx.graphics.path.so': '4e56c996f13670e70082658de7880c4020eabf4f25e43387f88ed78a713fc9f0', 'lib/x86_64/libjnidispatch.so': '3809247e9b804a05ed8377b87d545cf5b5e97f960f75e725bc8497b40260e417', 'lib/x86_64/libmatrix_sdk_ffi.so': '43389d1ca31baf356c31248ad79bbf0b8f2067975890c240d89c7376f02d3dde', 'lib/x86_64/libsignal_jni.so': 'd92da843d9c10336d50f2e8858d6bd4bbd5f8dee8a0369e9eb83c32d224bca59', 'assets/messenger-call/client.js': '4128c19d8f64191f8088212fcddd984fcf667f37cef50467e7aa27158773c74c'}
           with zipfile.ZipFile(apk) as z:
            assert z.testzip() is None
            got={f:sha(z.read(f)) for f in z.namelist() if f.endswith(('.dex','.so')) or f=='assets/messenger-call/client.js'}
-           assert set(got)==set(expected)|{'classes3.dex','classes4.dex','classes5.dex','assets/messenger-call/client.js'}
+           assert got==expected
            assert all(got[k]==v for k,v in expected.items())
            assert got['assets/messenger-call/client.js']==sha((root/'app/src/main/assets/messenger-call/client.js').read_bytes())
            names={'classes3.dex':'dex/release/mergeDexRelease/classes2.dex','classes4.dex':'dex/release/mergeDexRelease/classes3.dex','classes5.dex':'dex/release/mergeDexRelease/classes4.dex','assets/dexopt/baseline.prof':'binary_art_profile/release/compileReleaseArtProfile/baseline.prof','assets/dexopt/baseline.profm':'binary_art_profile_metadata/release/compileReleaseArtProfile/baseline.profm'}
            with P('reference').open('wb') as out:
             out.write(base.read_bytes())
             for name,path in names.items():
-             v=(app/'intermediates'/path).read_bytes()
+             if name.endswith('.dex'):
+              want=expected[name]
+              matches=[p for p in (app/'intermediates/dex/release/mergeDexRelease').glob('*.dex') if sha(p.read_bytes())==want]
+              assert len(matches)==1
+              v=matches[0].read_bytes()
+             else:v=(app/'intermediates'/path).read_bytes()
              assert v==z.read(name)
              if name.endswith('.dex'):
               out.write(zlib.compress(v)[2:-4])
@@ -170,6 +176,8 @@ jobs:
            with zipfile.ZipFile(base) as z:
             for name,path in names.items():
              original=app/'intermediates'/path
+             if name.endswith('.dex'):
+              original,=[p for p in (app/'intermediates/dex/release/mergeDexRelease').glob('*.dex') if sha(p.read_bytes())==expected[name]]
              if name.endswith('.dex'):
               P('previous.dex').write_bytes(z.read(name))
               part=subprocess.check_output(['zstd','-q','--single-thread','--long=25','-16','--patch-from=previous.dex','-c',str(original)])
@@ -213,7 +221,7 @@ jobs:
            print(i+1,h)
           print('Verification record',len(data),n,hashlib.sha256(data).hexdigest())
           CHECK
-          echo 'The release unit tests, lint checks and repeat compilation passed. Compare the fourteen components and complete build digest with the separate check before signing. The folded sections contain encrypted verification data for local review. They contain no signing material and are not an installer.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'The release unit tests, lint checks and repeat compilation passed. Matched the independent complete build digest and all fifteen component hashes. The folded sections contain encrypted verification data for local review. They contain no signing material and are not an installer.' >> "$GITHUB_STEP_SUMMARY"
           sha256sum build-74.cms | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Verify and record comparison data 1
         shell: bash

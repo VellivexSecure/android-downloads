@@ -1,0 +1,369 @@
+name: Reproduce Alpha 74 and check the verified build inputs
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rebuild-android74.yml']
+permissions: {}
+jobs:
+  android:
+    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger' && github.event.before == '175442e8299ec52ef2e2754e458f4b0b904e4852'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 48
+    steps:
+      - name: Restore verified public source and matching Android SDK inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -IB - <<'CHECK'
+          # Restore only pinned public inputs. No repositories, actions tokens or signing material are needed.
+          import base64,hashlib,io,json,os,struct,subprocess,sys,zipfile,zlib
+          from pathlib import Path as P
+          def check(data,digest):
+              if hashlib.sha256(data).hexdigest()!=digest: raise ValueError("Input checksum")
+              return data
+          def download(url):
+              return subprocess.check_output(['curl','-qfsSL','--proto','=https','--proto-redir','=https','--max-time','170','--retry','3',url])
+          def apply(encoded,apk):
+              out=bytearray()
+              f=io.BytesIO(encoded)
+              while f.tell()<len(encoded):
+                  size,=struct.unpack('>I',f.read(4))
+                  value=f.read(size)
+                  if size!=len(value) or not value:raise ValueError("Truncated input")
+                  kind,raw=value[0:1],value[1:]
+                  if kind==b'0':
+                      out.extend(raw)
+                      continue
+                  if kind==b'2':raw=apply(raw,apk)
+                  elif kind==b'3':raw=apk.read(raw.decode())
+                  elif kind!=b'1':raise ValueError("Unexpected field")
+                  out.extend(zlib.compress(raw)[2:-4])
+              return out
+          def materialize(spec,ref,local=False):
+              host='https://github.com/VellivexSecure/android-downloads/releases/download/'
+              root='https://raw.githubusercontent.com/VellivexSecure/android-downloads/'+ref+'/.github/releases/'
+              parts=['check74-'+str(i)+'.txt' for i in range(1,spec['n']+1)]
+              body=check(base64.b64decode(b''.join(b''.join(P(name).read_bytes() if local else download(root+name) for name in parts).split()),validate=True),spec['data'])
+              archive=P('base73.zip')
+              if not local:archive.write_bytes(download(host+'source-v0.1.0-alpha73/V-Security-Source.zip'))
+              check(archive.read_bytes(),spec['prev'])
+              length,=struct.unpack('>I',body[:4])
+              source=check(subprocess.check_output(['zstd','-dq','--long=24','--patch-from=base73.zip','-c','-'],input=body[4:4+length]),spec['src'])
+              P('candidate.zip').write_bytes(source)
+              changes=base64.b64decode(spec['update'],validate=True)
+              source=check(subprocess.check_output(['zstd','-dq','--long=24','--patch-from=candidate.zip','-c','-'],input=changes),spec['updated'])
+              apk='Vellivex-Messenger-0.1.0-alpha73-universal.apk'
+              old=check((P('../release73')/apk).read_bytes() if local else download(host+'messenger-v0.1.0-alpha73/'+apk),'69442819e4608af6c373b2775776def4aee53d0cf2f4f6bff0236f40c778ce0d')
+              P('previous.apk').write_bytes(old)
+              with zipfile.ZipFile(io.BytesIO(old)) as z:
+                  aar=check(apply(subprocess.check_output(['zstd','-dq','-c','-'],input=body[4+length:]),z),spec['aar'])
+              print('Verified Android source and Matrix dependency',spec['updated'],spec['aar'],flush=True)
+              if not local:
+                  P('matrix.aar').write_bytes(aar)
+                  with zipfile.ZipFile(io.BytesIO(source)) as z:
+                      if len(z.namelist())!=1610 or any(not n.startswith('v-security-suite/') or '..' in n.split('/') for n in z.namelist()):raise ValueError("Unexpected source paths")
+                      z.extractall()
+          materialize({"n": 4, "aar": "695ec434368b942d63b9e366cf2463abb2a16f36446324394b24e0b4c79df6f1", "data": "89a9770d90630453115432ab621bfce519c905fc053b70f56161825ae147b349", "src": "88cc7612d8ee956a4ada7da145c5bfaa98e51c261e934cfa852c6baa3c596b02", "prev": "ee1a6ca3b844d4737bd6859a4c659ffcdeaa73a28d6965761d53bbfebe446eaa", "update": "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", "updated": "09df356e23b38f24780af357e454e51a521a4ee81744e10c43302f27e5e93e1f"},'9c19ccd1f10bcfb305d8d2aeff08d2129d98f195')
+          CHECK
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platform-tools' 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0'
+          install -D -m 0644 v-security-suite/apps/messenger/scripts/ci-maven-central.gradle "$HOME/.gradle/init.d/vellivex.gradle"
+      - name: Confirm private mailbox isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd v-security-suite/apps/messenger/server
+          python3 -B -m unittest discover -s tests -p test_sealed_mailbox.py -v 2>&1 | tee "$RUNNER_TEMP/mailbox.log"
+          grep -E 'test_unix_socket_is_private.* ok$' "$RUNNER_TEMP/mailbox.log"
+      - name: Compile production inputs, run release unit tests and lint, and assemble both architectures
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd v-security-suite/apps/messenger/android
+          bash gradlew --no-daemon --console=plain "-PmatrixSdkAar=$GITHUB_WORKSPACE/matrix.aar" -PmessengerUniversalApk=true -PmessengerProductionServerUrl=https://messenger.vellivex.com :app:testReleaseUnitTest :keyboard:testReleaseUnitTest :app:lintVitalRelease :app:assembleRelease | tee "$GITHUB_WORKSPACE/gradle.log"
+          python3 -IB - <<'CHECK' | tee "$RUNNER_TEMP/hashes"
+          from pathlib import Path
+          import xml.etree.ElementTree as E, zipfile,hashlib
+          for module in ['app','keyboard']:
+              tests=[E.parse(f).getroot() for f in Path(module+'/build/test-results/testReleaseUnitTest').glob('TEST-*.xml')]
+              count=sum(int(x.get('tests')) for x in tests)
+              if count<(1279 if module=='app' else 6) or any(int(x.get(a)) for x in tests for a in ('errors','failures','skipped')): raise ValueError('Incomplete test run')
+              print(module,count,'passed')
+          apk=Path('app/build/outputs/apk/release/app-release-unsigned.apk')
+          with zipfile.ZipFile(apk) as z:
+              for n in z.namelist():
+                  if n.endswith('.dex') or n.endswith('.so') or n=='assets/messenger-call/client.js':print(n,hashlib.sha256(z.read(n)).hexdigest())
+          print('Build digest',hashlib.sha256(apk.read_bytes()).hexdigest())
+          CHECK
+          {
+            echo '### Android verification'
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/hashes"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+
+      - name: Confirm identical code and prepare encrypted verification records
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat >recipient.crt <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEPzCCAqegAwIBAgIUO3/TP1/r+ANi8RqHyadi8X99kr4wDQYJKoZIhvcNAQEL
+          BQAwLzEtMCsGA1UEAwwkVmVsbGl2ZXggQW5kcm9pZCA3NCBidWlsZCBjb21wYXJp
+          c29uMB4XDTI2MTIyODE3NDAyMVoXDTI2MTIzMDE3NDAyMVowLzEtMCsGA1UEAwwk
+          VmVsbGl2ZXggQW5kcm9pZCA3NCBidWlsZCBjb21wYXJpc29uMIIBojANBgkqhkiG
+          9w0BAQEFAAOCAY8AMIIBigKCAYEA9jTS8clU4hJST4U7nrd4M+WBvJHcVOf1Oyx9
+          mPwxvWShcAveYR3ZFYL91o2HQWP4gtbDwno0DdgWZxT/ZLod7rJQjqC2dvGjGiQT
+          RqCf4SA2eM0d5d/rckXde1+GTAc0Y7oECgUCTvHtOnPuTVXXJazBE/BnN98fJCWQ
+          0qCcO0P1pjemWugLA5UjuIpL3FBFcZRAwiv7tHqYBDVStnyOv34HQ/qtC+LYtgGK
+          e+CbApuS+MiIjfz84ZOYKsklIyfp/x7qehHNMRaU+mrtHqVqq1mbvcAgYbtm2ben
+          NXGr/kYDlodhCsr3JmGBfSHKNZ9kodiciDJVUl0PlpTu8Kg0gRf+6vn0+0kdQRyE
+          AJRgbiP5Pj49SZJ2OGXvK5OKAksFccHNCJsmPT7OSqek3Hx8/8M2KhPpIL6mkW+i
+          NYFxnS0U/6oJ/Vt6bUkInkNIt0QYicz87uQeZLQK3PSvfgCcvs/vnhcopNkAPfUM
+          9gSzLoGMppc25mDdhCCDDiRNXJklAgMBAAGjUzBRMB0GA1UdDgQWBBRVL8aPKF//
+          MeaJeYZpdnWWF24DvzAfBgNVHSMEGDAWgBRVL8aPKF//MeaJeYZpdnWWF24DvzAP
+          BgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBgQC63TKSKh+3aI8t2mes
+          mc0VnMgqAKfCE9rDww1Hfiq5HCZCvXptmd9rK6phDC0ztkGIyVBynQ/kQp3S/W7C
+          hx6OCvO/e33x+1pWA4KYxVno8xxxGdnBdg9bRyaPKns09l94MslVYd2LIf4kscV+
+          HwHgD9PFxV7nQQ3od3eRx2BI5j7x4U3Vw+8C3vmyBs0MgBEn3BDZpKI9jqM/CkyU
+          bEaS4OkVrCo59QC6qFvdUfqWF4JWMgxqQnM/japEBwlmRoK+3OeNRewMGpFiatK2
+          syRkOy2D19niFP7NHWs1WDzyWnPhKgsTS9xT72Np14oAaeOpVD1A5DpMqWE83nKg
+          j6cYH16tJFMiU3mnRmmX415aio3lNlJk1ljhEi6NTuKb4ZCsofIL5kev3ads4Cy8
+          S3KZjDQ+obKdVd9cgmtxoq+xx3xGtMEC6nJ3uuvjnY8W+FnzR27o2UaS7IjrT/ll
+          pa4fZpmQAKzITcWGJg7Dv3Pv2Ytn1tUqHwpU3bt9u7fG5ZQ=
+          -----END CERTIFICATE-----
+          CERT
+          python3 -IB - <<'CHECK'
+          from pathlib import Path as P
+          import os,hashlib,zipfile,subprocess,sys,zlib,json
+          def sha(data):return hashlib.sha256(data).hexdigest()
+          base=P('previous.apk')
+          assert sha(base.read_bytes())=='69442819e4608af6c373b2775776def4aee53d0cf2f4f6bff0236f40c778ce0d'
+          root=P('v-security-suite/apps/messenger/android')
+          app=root/'app/build'
+          apk=app/'outputs/apk/release/app-release-unsigned.apk'
+          expected={'classes.dex': '2cc55cb861e002f4caf47a295ce41ee3d124497dcc9d56d62c8dd4dbb0e969fc', 'classes2.dex': '89f3972aaecf8d37c57b6483b0e12749bd8b225a6042a134f56002da4e1942ac', 'lib/arm64-v8a/libandroidx.graphics.path.so': '41e9a793c43a0f4fddb19e33f346bace464f30f888ba7b9eaf96294ea115bfb6', 'lib/arm64-v8a/libjnidispatch.so': 'abc26e994517bcaa3309acdb0a27373864086c7569c89d3087b8626fada9ef06', 'lib/arm64-v8a/libmatrix_sdk_ffi.so': 'ab78268c932792091e8431709b6c21d452ee4579e63a474d77e2e592aad5ca22', 'lib/arm64-v8a/libsignal_jni.so': 'ff41a417042b87760dfe82e26a780885a7e4ffdc7fe8191abf0ec93ee5f08eef', 'lib/x86_64/libandroidx.graphics.path.so': '4e56c996f13670e70082658de7880c4020eabf4f25e43387f88ed78a713fc9f0', 'lib/x86_64/libjnidispatch.so': '3809247e9b804a05ed8377b87d545cf5b5e97f960f75e725bc8497b40260e417', 'lib/x86_64/libmatrix_sdk_ffi.so': '43389d1ca31baf356c31248ad79bbf0b8f2067975890c240d89c7376f02d3dde', 'lib/x86_64/libsignal_jni.so': 'd92da843d9c10336d50f2e8858d6bd4bbd5f8dee8a0369e9eb83c32d224bca59'}
+          with zipfile.ZipFile(apk) as z:
+           assert z.testzip() is None
+           got={f:sha(z.read(f)) for f in z.namelist() if f.endswith(('.dex','.so')) or f=='assets/messenger-call/client.js'}
+           assert set(got)==set(expected)|{'classes3.dex','classes4.dex','classes5.dex','assets/messenger-call/client.js'}
+           assert all(got[k]==v for k,v in expected.items())
+           assert got['assets/messenger-call/client.js']==sha((root/'app/src/main/assets/messenger-call/client.js').read_bytes())
+           names={'classes3.dex':'dex/release/mergeDexRelease/classes2.dex','classes4.dex':'dex/release/mergeDexRelease/classes3.dex','classes5.dex':'dex/release/mergeDexRelease/classes4.dex','assets/dexopt/baseline.prof':'binary_art_profile/release/compileReleaseArtProfile/baseline.prof','assets/dexopt/baseline.profm':'binary_art_profile_metadata/release/compileReleaseArtProfile/baseline.profm'}
+           with P('reference').open('wb') as out:
+            out.write(base.read_bytes())
+            for name,path in names.items():
+             v=(app/'intermediates'/path).read_bytes()
+             assert v==z.read(name)
+             if name.endswith('.dex'):
+              out.write(zlib.compress(v)[2:-4])
+          subprocess.run(['zstd','-q','--single-thread','--long=28','-7','--patch-from=reference','-o','adjust.zst',str(apk)],check=True)
+          assert sha(subprocess.check_output(['zstd','-dq','--long=28','--patch-from=reference','-c','adjust.zst']))==sha(apk.read_bytes())
+          with zipfile.ZipFile('verified.zip','w',compression=zipfile.ZIP_STORED) as out:
+           for name in ['adjust.zst','gradle.log']:out.write(name)
+           out.writestr('revision.txt',os.environ['GITHUB_SHA'])
+           with zipfile.ZipFile(base) as z:
+            for name,path in names.items():
+             original=app/'intermediates'/path
+             if name.endswith('.dex'):
+              P('previous.dex').write_bytes(z.read(name))
+              part=subprocess.check_output(['zstd','-q','--single-thread','--long=25','-16','--patch-from=previous.dex','-c',str(original)])
+              assert subprocess.check_output(['zstd','-q','-d','--long=25','--patch-from=previous.dex','-c','-'],input=part)==original.read_bytes()
+              print('Checked',name,len(part))
+              out.writestr('compiled/'+path+'.zst',part)
+             else:
+              out.write(original,'compiled/'+path)
+           classes=app/'tmp/kotlin-classes/release'
+           assert (classes/'com/vellivex/messenger/MatrixRepository.class').is_file()
+           # Host-only replay exercises need the non-UI messaging and scheduling classes.
+           for p in sorted(classes.rglob('*.class')):
+            required=p.name.startswith(('Automatic','Sealed','Schedule','Outbox','MessengerSealed','MessengerProtected','MessengerSchedule','MessengerTrial','MessengerOutbox','Protected','MessengerRoom','MessengerMembership','ContactComparison','ContactKey','ChatExpiry'))
+            if not (required or p.name=='MatrixRepository.class' or (b'androidx/compose' not in p.read_bytes() and not p.name.startswith(('ComposableSingletons','MainActivity','MatrixRepository$')))):
+             continue
+            out.write(p,'classes/'+str(p.relative_to(classes)))
+           for module in ('app','keyboard'):
+            xml=list((root/module/'build/test-results/testReleaseUnitTest').glob('TEST-*.xml'))
+            assert xml
+            for p in xml:out.write(p,module+'/'+p.name)
+          assert P('verified.zip').stat().st_size < 160000000
+          print('Checked the release components for independent comparison')
+          CHECK
+          wc -c adjust.zst verified.zip
+          xz -9 -T1 -k verified.zip
+          wc -c verified.zip.xz
+          openssl cms -encrypt -binary -aes-256-gcm -in verified.zip.xz -outform DER -out build-74.cms -recip recipient.crt
+          python3 -IB - <<'CHECK'
+          from pathlib import Path as P
+          import base64,hashlib
+          from math import ceil
+          data=P('build-74.cms').read_bytes()
+          code=base64.b64encode(data).decode()
+          n=ceil(len(code)/900000)
+          print('Encrypted comparison bytes',len(data),'parts',n,flush=True)
+          assert 0<n<=19
+          for i in range(n):
+           part=code[i*900000:(i+1)*900000]
+           h=hashlib.sha256(part.encode()).hexdigest()
+           P(f'part{i+1}.md').write_text(f'<details><summary>Build verification data {i+1} of {n}</summary>\n\n```\nVX74/{i+1}/{n}/{h}\n'+ '\n'.join(part[x:x+120] for x in range(0,len(part),120))+'\nEND74\n```\n\n</details>\n')
+           print(i+1,h)
+          print('Verification record',len(data),n,hashlib.sha256(data).hexdigest())
+          CHECK
+          echo 'The release unit tests, lint checks and repeat compilation passed. Compare the fourteen components and complete build digest with the separate check before signing. The folded sections contain encrypted verification data for local review. They contain no signing material and are not an installer.' >> "$GITHUB_STEP_SUMMARY"
+          sha256sum build-74.cms | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Verify and record comparison data 1
+        shell: bash
+        run: |
+          set -eu
+          if test -f part1.md; then
+            test "$(wc -c < part1.md)" -lt 1000000
+            cat part1.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 2
+        shell: bash
+        run: |
+          set -eu
+          if test -f part2.md; then
+            test "$(wc -c < part2.md)" -lt 1000000
+            cat part2.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 3
+        shell: bash
+        run: |
+          set -eu
+          if test -f part3.md; then
+            test "$(wc -c < part3.md)" -lt 1000000
+            cat part3.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 4
+        shell: bash
+        run: |
+          set -eu
+          if test -f part4.md; then
+            test "$(wc -c < part4.md)" -lt 1000000
+            cat part4.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 5
+        shell: bash
+        run: |
+          set -eu
+          if test -f part5.md; then
+            test "$(wc -c < part5.md)" -lt 1000000
+            cat part5.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 6
+        shell: bash
+        run: |
+          set -eu
+          if test -f part6.md; then
+            test "$(wc -c < part6.md)" -lt 1000000
+            cat part6.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 7
+        shell: bash
+        run: |
+          set -eu
+          if test -f part7.md; then
+            test "$(wc -c < part7.md)" -lt 1000000
+            cat part7.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 8
+        shell: bash
+        run: |
+          set -eu
+          if test -f part8.md; then
+            test "$(wc -c < part8.md)" -lt 1000000
+            cat part8.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 9
+        shell: bash
+        run: |
+          set -eu
+          if test -f part9.md; then
+            test "$(wc -c < part9.md)" -lt 1000000
+            cat part9.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 10
+        shell: bash
+        run: |
+          set -eu
+          if test -f part10.md; then
+            test "$(wc -c < part10.md)" -lt 1000000
+            cat part10.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 11
+        shell: bash
+        run: |
+          set -eu
+          if test -f part11.md; then
+            test "$(wc -c < part11.md)" -lt 1000000
+            cat part11.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 12
+        shell: bash
+        run: |
+          set -eu
+          if test -f part12.md; then
+            test "$(wc -c < part12.md)" -lt 1000000
+            cat part12.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 13
+        shell: bash
+        run: |
+          set -eu
+          if test -f part13.md; then
+            test "$(wc -c < part13.md)" -lt 1000000
+            cat part13.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 14
+        shell: bash
+        run: |
+          set -eu
+          if test -f part14.md; then
+            test "$(wc -c < part14.md)" -lt 1000000
+            cat part14.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 15
+        shell: bash
+        run: |
+          set -eu
+          if test -f part15.md; then
+            test "$(wc -c < part15.md)" -lt 1000000
+            cat part15.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 16
+        shell: bash
+        run: |
+          set -eu
+          if test -f part16.md; then
+            test "$(wc -c < part16.md)" -lt 1000000
+            cat part16.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 17
+        shell: bash
+        run: |
+          set -eu
+          if test -f part17.md; then
+            test "$(wc -c < part17.md)" -lt 1000000
+            cat part17.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 18
+        shell: bash
+        run: |
+          set -eu
+          if test -f part18.md; then
+            test "$(wc -c < part18.md)" -lt 1000000
+            cat part18.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 19
+        shell: bash
+        run: |
+          set -eu
+          if test -f part19.md; then
+            test "$(wc -c < part19.md)" -lt 1000000
+            cat part19.md >> "$GITHUB_STEP_SUMMARY"
+          fi

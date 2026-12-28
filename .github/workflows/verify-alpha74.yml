@@ -1,0 +1,454 @@
+name: Publish verified Messenger Android Alpha 74
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-alpha74.yml']
+permissions: {}
+concurrency:
+  group: publish-android-alpha74
+  cancel-in-progress: false
+jobs:
+  verify-and-publish:
+    if: >-
+      github.event.repository.id == 1513839886 &&
+      github.repository == 'VellivexSecure/android-downloads' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'VellivexMessenger' &&
+      github.event.before == 'a01b520ad122f30a757a62ea91c5560dbe9c010f'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    permissions:
+      contents: write
+    steps:
+      - name: Prepare fixed Alpha 74 publisher and verifier
+        shell: bash
+        run: |
+          cat > verify.py <<'VELLIVEX'
+          """Verify the exact Vellivex Messenger Alpha 74 installer and corresponding GPL source."""
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+          import time
+          import zipfile
+
+          REPO = os.environ["GITHUB_REPOSITORY"]
+          PROJECT = "https://github.com/" + REPO
+          BASE = "repos/" + REPO
+          BOT = "github-actions[bot]"
+          CERT = "3aac05cadcd0cb90dff2474118586d537ce45cf177f237aa90a84a6ed3400df2"
+          FILES = [
+            [
+              "source-v0.1.0-alpha74",
+              "V-Security-Source.zip",
+              6650620,
+              "a59ea00c435113972f0ab1d38301bfc859cf08bf9ca13c0dd891faddb0102859",
+              "Source for Vellivex Messenger Alpha 74",
+              "Corresponding source for Vellivex Messenger Alpha 74 on Android and GrapheneOS. Download V-Security-Source.zip for the application source, Matrix SDK source pins and changes, licences and build scripts. Open LICENSE, NOTICE and apps/messenger/NOTICE in the ZIP for attribution.\n\n[Element Call widget source](https://github.com/element-hq/element-call/tree/b4dd44bd78c1296fb8c28519bfc41cb488d636fd) · [libsignal source](https://github.com/signalapp/libsignal/tree/v0.110.0)\n\nV-Security-Source.zip · 6,650,620 bytes · SHA-256\na59ea00c435113972f0ab1d38301bfc859cf08bf9ca13c0dd891faddb0102859"
+            ],
+            [
+              "messenger-v0.1.0-alpha74",
+              "Vellivex-Messenger-0.1.0-alpha74-universal.apk",
+              156799420,
+              "1443480c38424a093c8f9a2f69ff7d9fa8800ccae1a8653ca48d37c3d152fbe6",
+              "Vellivex Messenger Alpha 74 for Android",
+              "**Android and GrapheneOS test build** · Android 8 or later · ARM64 and x86-64\n\nBack up first and keep your recovery codes separately. For an existing installation, open the universal APK and choose **Update** without uninstalling. Stop if Android asks you to remove Messenger.\n\n- Review and compare signed keys for this account’s linked devices. Optional send delay for eligible texts. Direct calls react to sustained audio jitter.\n- Review selected chats for possible replies and dates. Plan unfinished work in a seven-day view. Compare availability, share a rota and review payment reports without changing private records.\n- Save a personal game result or a small copy of your own eligible photo. Check several backups together using separate codes. Try bottom navigation in Life.\n\nAutomated checks include 1,280 Android app unit tests, six keyboard tests, emulator checks on Android 13–15 and a second build comparison. This is an alpha. No physical phone trial, independent audit or independent key witness. No automatic payments or continuous sync. Speech depends on an installed offline voice. Suggestions can miss things. Use test data.\n\nVellivex-Messenger-0.1.0-alpha74-universal.apk · 156,799,420 bytes · SHA-256\n1443480c38424a093c8f9a2f69ff7d9fa8800ccae1a8653ca48d37c3d152fbe6\n\n[Matching source and licences](https://github.com/VellivexSecure/android-downloads/releases/download/source-v0.1.0-alpha74/V-Security-Source.zip) · 6,650,620 bytes · SHA-256\na59ea00c435113972f0ab1d38301bfc859cf08bf9ca13c0dd891faddb0102859"
+            ]
+          ]
+          TAGS = {row[0] for row in FILES}
+
+          def require(value, message):
+              if not value:
+                  raise RuntimeError(message)
+
+          def run(*args):
+              return subprocess.check_output(args)
+
+          def api(path, data=None):
+              cmd = ["gh", "api", BASE + path]
+              if data is None:
+                  return json.loads(run(*cmd))
+              method = "POST" if path == "/releases" else "PATCH"
+              return json.loads(subprocess.check_output(cmd + ["-X", method, "--input", "-"], input=json.dumps(data).encode()))
+
+          def verify_bytes(payload, length, digest):
+              require(len(payload) == length and hashlib.sha256(payload).hexdigest() == digest, "File integrity mismatch")
+
+
+          def downloaded(url):
+              return run("curl","--proto","=https","--proto-redir","=https","--retry","3","--max-time","240","-fsSL",url)
+
+          def where(spec):
+              return Path(spec[0])/spec[1]
+
+          def validate_files(number, source_spec, apk_spec):
+              for spec in (source_spec,apk_spec):
+                  verify_bytes(where(spec).read_bytes(),*spec[2:4])
+                  with zipfile.ZipFile(where(spec)) as z:
+                      names=z.namelist()
+                      require(len(names)==len(set(names)) and z.testzip() is None,"File contents")
+              source_file=where(source_spec)
+              apk_file=where(apk_spec)
+              with zipfile.ZipFile(source_file) as z:
+                  require(len(z.namelist())=={74:1610}[number],"Source count")
+                  for path in ["LICENSE","NOTICE","apps/messenger/NOTICE"]:
+                      require(z.read("v-security-suite/"+path),"Missing notices")
+                  checker=z.read("v-security-suite/apps/messenger/android/app/src/main/java/com/vellivex/messenger/MessengerUpdates.kt")
+                  require(hashlib.sha256(checker).hexdigest()=="9e70befbde0f5040bc426e7c45d431b28113fcf9e82cd2bd2c5b39fb7cea28a6","Update checker")
+              print("Alpha",number,"verified APK",apk_spec[2],"bytes",apk_spec[3],"and source",source_spec[2],"bytes",source_spec[3],flush=True)
+              sdk = Path(os.environ["ANDROID_HOME"]) / "build-tools"
+              # Check the final installer with official Android build-tools before publishing.
+              tools = sdk / "36.0.0"
+              require((tools / "apksigner").is_file(), "Android SDK build-tools 36.0.0 required")
+              print("Android SDK build-tools", tools.name, flush=True)
+              signature = run(tools/"apksigner","verify","--verbose","--print-certs",apk_file).decode()
+              print("\n".join(line for line in signature.splitlines() if "SHA-256" in line or "Verified using" in line or "Number of signers" in line), flush=True)
+              require("Number of signers: 1" in signature.splitlines(), "Unexpected APK signer count")
+              require(re.findall(r"Signer #\d+ certificate SHA-256 digest: (\w+)",signature) == [CERT], "Signing certificate")
+              require(all("Verified using v"+v+" scheme (APK Signature Scheme v"+v+"): true" in signature for v in ["2","3"]), "APK v2/v3")
+              run(tools/"zipalign","-c","-P","16","4",apk_file)
+              manifest = run(tools/"aapt","dump","badging",apk_file).decode()
+              require(f"package: name='com.vellivex.messenger.alpha' versionCode='{number}' versionName='0.1.0-alpha{number}'" in manifest,
+                      "Android identity mismatch")
+              require("sdkVersion:'26'" in manifest and "targetSdkVersion:'36'" in manifest, "Android version mismatch")
+              require("application-debuggable" not in manifest and "Vellivex Work" not in manifest and "native-code: 'arm64-v8a' 'x86_64'" in manifest, "Universal release only")
+              with zipfile.ZipFile(source_file) as source, zipfile.ZipFile(apk_file) as binary:
+                  prefix="v-security-suite/apps/messenger/android/app/src/main/"
+                  assets=[n for n in source.namelist() if n.startswith(prefix+"assets/")]
+                  require(len(assets)==29 and all(source.read(n)==binary.read(n[len(prefix):]) for n in assets), "Asset mismatch")
+                  require(len(binary.namelist())==724,"Incorrect package entry count")
+                  code_hashes={'classes.dex': '2cc55cb861e002f4caf47a295ce41ee3d124497dcc9d56d62c8dd4dbb0e969fc', 'classes2.dex': '89f3972aaecf8d37c57b6483b0e12749bd8b225a6042a134f56002da4e1942ac', 'classes3.dex': 'fe73059aee6535083d138b7f29c6e1919d85c91e6b2b2610d4607491528ce16f', 'classes4.dex': '94bda462b6e91a1ec54215539ffe29db2ae5f1be890fe9cb55c7896c5e9d63e7', 'classes5.dex': '0b837b49dce16e063379ee81a3e35cbd261f9bdfafe25c9dbebbfd2d16639b15', 'classes6.dex': '44ffe0db30fa985ec532c71a9429ab3fd1895783215fe77dd4a309d3099b0c7d'}
+                  require({n:hashlib.sha256(binary.read(n)).hexdigest() for n in binary.namelist() if n.endswith(".dex")}==code_hashes,"All six DEX files")
+                  require(any(b"VellivexSecure/android-downloads" in binary.read(n) for n in code_hashes),"Update channel")
+                  require(hashlib.sha256(binary.read("classes3.dex")).hexdigest()=="fe73059aee6535083d138b7f29c6e1919d85c91e6b2b2610d4607491528ce16f","Kotlin code")
+                  require(hashlib.sha256(binary.read("classes5.dex")).hexdigest()=="0b837b49dce16e063379ee81a3e35cbd261f9bdfafe25c9dbebbfd2d16639b15","Application code")
+                  require(hashlib.sha256(binary.read("assets/vguard-indicators-v1.txt")).hexdigest()=="dfb7202d5bc45fa79aa88f544fcd9b467b9dd2dbc1b580c20e723a09e65451e3","VGuard list")
+              print(f"Verified com.vellivex.messenger.alpha 0.1.0-alpha{number} version code {number}, SDK 26 to 36 build target, v2/v3 signer, 16 KiB alignment, 724 entries, 29 packaged assets",flush=True)
+
+
+          def matches(subject, spec, draft, project=PROJECT):
+              tag,name,size,digest = spec
+              require(subject["tag_name"] == tag and subject["draft"] is draft and subject["prerelease"] is True
+                      and isbot(subject["author"]) and len(subject["assets"]) == 1, "Unexpected release")
+              asset = subject["assets"][0]
+              require(asset["name"] == name and asset["size"] == size and asset["state"] == "uploaded"
+                      and isbot(asset["uploader"]) and asset["digest"] == "sha256:"+digest, "Unexpected release file")
+              if not draft:
+                  require(subject.get("immutable") is True and subject["html_url"] == project+"/releases/tag/"+tag
+                          and asset["browser_download_url"] == project+"/releases/download/"+tag+"/"+name, "Unverified public metadata")
+              return asset
+
+
+
+          def isbot(actor):
+              return actor.get("login")==BOT and actor.get("id")==41898282 and actor.get("type")=="Bot"
+
+          def check_live(download=False):
+              for spec in FILES:
+                  tag,name,size,digest=spec[:4]
+                  item=api("/releases/tags/"+tag)
+                  asset=matches(item,spec[:4],False)
+                  require(item["target_commitish"]==os.environ.get("VERIFIED_REF",os.environ["GITHUB_SHA"]),"Release target")
+                  if download:
+                      path=where(spec)
+                      path.parent.mkdir(exist_ok=True)
+                      with path.open("xb") as fout:
+                          fout.write(downloaded(asset["browser_download_url"]))
+                  verify_bytes(where(spec).read_bytes(),size,digest)
+                  print("Verified locked prerelease and file",tag,name,size,digest,flush=True)
+
+
+          PREVIOUS = [["source-v0.1.0-alpha73", "V-Security-Source.zip", 6580978, "ee1a6ca3b844d4737bd6859a4c659ffcdeaa73a28d6965761d53bbfebe446eaa"], ["messenger-v0.1.0-alpha73", "Vellivex-Messenger-0.1.0-alpha73-universal.apk", 156602754, "69442819e4608af6c373b2775776def4aee53d0cf2f4f6bff0236f40c778ce0d"]]
+
+          # Recreate two previously tested files byte for byte from public data.
+          # This job never builds or signs. No private keys are stored here.
+          import base64,bz2,io,struct,zlib,tempfile
+          H = lambda x: hashlib.sha256(x).hexdigest()
+
+          def apply_bsdiff(original, patch, required=15645012):
+              # BSDIFF40 has three bzip2 streams. The expected new DEX is pinned below.
+              def offset(buf):
+                  require(len(buf) == 8,"Truncated offset")
+                  x=int.from_bytes(buf,"little")
+                  return x if x<2**63 else -(x-2**63)
+              require(patch[:8]==b"BSDIFF40","Patch format")
+              c,d,n=(offset(patch[i:i+8]) for i in (8,16,24))
+              require(c>0 and d>0 and n==required,"Patch length")
+              control=io.BytesIO(bz2.decompress(patch[32:32+c]))
+              diffs=io.BytesIO(bz2.decompress(patch[32+c:32+c+d]))
+              extra=io.BytesIO(bz2.decompress(patch[32+c+d:]))
+              out=bytearray()
+              pos=0
+              while len(out)<n:
+                  a,b,step=(offset(control.read(8)) for _ in range(3))
+                  require(0<=a and 0<=b and len(out)+a+b<=n,"Patch bounds")
+                  x=diffs.read(a)
+                  y=extra.read(b)
+                  require(len(x)==a and len(y)==b,"Truncated bytes")
+                  if 0<=pos and pos+a<=len(original):
+                      out.extend((l+r)&255 for l,r in zip(original[pos:pos+a],x))
+                  else:
+                      out.extend((l+(original[j] if 0<=j<len(original) else 0))&255 for j,l in enumerate(x,pos))
+                  out.extend(y)
+                  pos+=a+step
+              return bytes(out)
+
+          def apply_zstd(original, patch, extra=b''):
+              with tempfile.TemporaryDirectory() as folder:
+                  source=Path(folder)/"base"
+                  output=Path(folder)/"rebuilt"
+                  with source.open("wb") as stream:
+                      stream.write(original)
+                      stream.write(extra)
+                  with output.open("wb") as stream:
+                      subprocess.run(["zstd","-q","-d","--long=28","--patch-from="+str(source),"-c","-"],input=patch,stdout=stream,check=True,timeout=120)
+                  return output.read_bytes()
+
+          def prepare(raw):
+              packed=base64.b64decode(b"".join(raw.split()),validate=True)
+              verify_bytes(packed,5164467,"f19a6dd223056b47126a28db4c44346bdf9a6c78579dedf3c657539b015570d2")
+              stream=io.BytesIO(packed)
+              require(stream.readline()==b"Vellivex Android 74\n","Transfer header")
+              def part():
+                  n,=struct.unpack(">I",stream.read(4))
+                  return stream.read(n)
+              src_patch,dex_patch,dex3_patch,dex4_patch,apk_patch=part(),part(),part(),part(),part()
+              require(not stream.read(),"Unexpected data")
+              src,apk=[where(s).read_bytes() for s in PREVIOUS]
+              for raw,spec in zip((src,apk),PREVIOUS):
+                  verify_bytes(raw,*spec[2:4])
+              new_source=apply_zstd(src,src_patch)
+              with zipfile.ZipFile(io.BytesIO(apk)) as old:
+                  dex=apply_bsdiff(old.read("classes5.dex"),dex_patch)
+              require(H(dex)=="0b837b49dce16e063379ee81a3e35cbd261f9bdfafe25c9dbebbfd2d16639b15","DEX")
+              packed_dex=zlib.compress(dex)[2:-4]
+              require(H(packed_dex)=="9917d81f4505776b42017f97e8933e849a4d5e11988c4733f6f1eda436dd4b0f","ZIP encoding")
+
+              with zipfile.ZipFile(io.BytesIO(apk)) as old:
+                  third=apply_bsdiff(old.read("classes3.dex"),dex3_patch,9477848)
+              require(H(third)=="fe73059aee6535083d138b7f29c6e1919d85c91e6b2b2610d4607491528ce16f","Rebalanced Kotlin DEX")
+              packed_third=zlib.compress(third)[2:-4]
+              require(H(packed_third)=="9e8d814946e6257dce367a1ed60d0e7bb308420fee7e37f1b5b0ee9545a6ab01","Kotlin DEX encoding")
+              with zipfile.ZipFile(io.BytesIO(apk)) as old:
+                  fourth=apply_bsdiff(old.read("classes4.dex"),dex4_patch,8304120)
+              require(H(fourth)=="94bda462b6e91a1ec54215539ffe29db2ae5f1be890fe9cb55c7896c5e9d63e7","Rebalanced fourth DEX")
+              packed_fourth=zlib.compress(fourth)[2:-4]
+              require(H(packed_fourth)=="383192e3d03deaca6c55a25406d042babed8297d788f9c020fc74008e702e089","Fourth DEX encoding")
+              new_apk=apply_zstd(apk,apk_patch,packed_dex+packed_third+packed_fourth)
+              for raw,spec in zip((new_source,new_apk),FILES):
+                  verify_bytes(raw,*spec[2:4])
+                  path=where(spec)
+                  path.parent.mkdir(exist_ok=True)
+                  with path.open("xb") as fp:
+                      fp.write(raw)
+              with zipfile.ZipFile(io.BytesIO(src)) as orig,zipfile.ZipFile(io.BytesIO(new_source)) as final:
+                  require(set(orig.namelist())<=set(final.namelist()),"Missing source file")
+                  changes=sorted(n for n in final.namelist() if n not in orig.namelist() or orig.read(n)!=final.read(n))
+                  require(len(changes)==52 and H("\n".join(changes).encode())=="02d081a23f8913280ae42fa06512ee27b286ba7da968d5cf70d915bd779b7b93","Unexpected source changes")
+                  for n in final.namelist():
+                      require(n.startswith("v-security-suite/") and ".." not in n.split("/"),"Unexpected path")
+              with zipfile.ZipFile(io.BytesIO(apk)) as old,zipfile.ZipFile(io.BytesIO(new_apk)) as new:
+                  require(set(old.namelist())|{'classes6.dex'}==set(new.namelist()) and {n for n in new.namelist() if n not in old.namelist() or old.read(n)!=new.read(n)}=={'classes6.dex', 'assets/dexopt/baseline.prof', 'AndroidManifest.xml', 'classes5.dex', 'assets/messenger-call/client.js', 'assets/dexopt/baseline.profm', 'classes4.dex', 'classes3.dex'},"Unexpected APK entries")
+                  require(H(new.read("assets/vguard-indicators-v1.txt"))=="dfb7202d5bc45fa79aa88f544fcd9b467b9dd2dbc1b580c20e723a09e65451e3","VGuard")
+              t=Path(os.environ["ANDROID_HOME"])/"build-tools/36.0.0/aapt"
+              def manifest(path):
+                  return run(t,"dump","xmltree",path,"AndroidManifest.xml")
+              before=manifest(where(PREVIOUS[1])).replace(b"0x10)0x49\n",b"0x10)0x4a\n",1).replace(b"0.1.0-alpha73",b"0.1.0-alpha74")
+              def permitted(before,after):
+                  # Compare the complete merged manifest. Ignore source line numbers only.
+                  import re
+                  def strip_lines(value):
+                      return re.sub(r' \(line=\d+\)', '', value)
+                  after = strip_lines(after)
+                  allowed = ('    E: queries\n'
+                      '      E: intent\n'
+                      '        E: action\n'
+                      '          A: android:name(0x01010003)="android.intent.action.TTS_SERVICE" (Raw: "android.intent.action.TTS_SERVICE")\n')
+                  return after.count(allowed)==1 and after.replace(allowed,'',1)==strip_lines(before)
+              require(permitted(before.decode(),manifest(where(FILES[1])).decode()),"Unexpected manifest changes")
+              print("All native libraries and permissions match Alpha 73. The manifest adds only the new version and speech service discovery.",flush=True)
+              validate_files(74,FILES[0],FILES[1])
+
+          def assemble():
+              for row in PREVIOUS:
+                  path=where(row)
+                  path.parent.mkdir(exist_ok=True)
+                  file=downloaded(PROJECT+"/releases/download/"+row[0]+"/"+row[1])
+                  verify_bytes(file,*row[2:4])
+                  with path.open("xb") as fout:
+                      fout.write(file)
+              base="https://raw.githubusercontent.com/"+REPO+"/a01b520ad122f30a757a62ea91c5560dbe9c010f/.github/releases/alpha74-"
+              parts=[downloaded(base+str(index)+".txt") for index in range(1,10)]
+              prepare(b"\n".join(parts))
+
+          def existing():
+              releases = api("/releases?per_page=100")
+              prior=PREVIOUS+[["source-v0.1.0-alpha66", "V-Security-Source.zip", 6328019, "6dfdcc266abe67fcebf29b725760ba341dedceabf960e2f9dd79fd2c912e1f45"], ["messenger-v0.1.0-alpha66", "Vellivex-Messenger-0.1.0-alpha66-universal.apk", 156045698, "6d05be7cd2edc754d06d3f9ddc88f5d7a3753af2dcdf10fd5a77086518a08212"], ["source-v0.1.0-alpha67", "V-Security-Source.zip", 6344482, "0109f8506204222ffa98ffc3bcfd2ae5cfab95ce8a618f26426256b35af31639"], ["messenger-v0.1.0-alpha67", "Vellivex-Messenger-0.1.0-alpha67-universal.apk", 156062082, "76645eb0caf6a0782356a3e793627b8f1f4d2651cd462a061d8106e606e0f758"], ["source-v0.1.0-alpha68", "V-Security-Source.zip", 6349659, "2c9fa65c2cf76e3f530c454a2685cfe34f3e4b7037d5003285a25b8dd2b3e64a"], ["messenger-v0.1.0-alpha68", "Vellivex-Messenger-0.1.0-alpha68-universal.apk", 156062082, "e260536330e507dab0a597ed8bc5517ef601f3378e57e50693a706c9a7e874ac"], ["source-v0.1.0-alpha69", "V-Security-Source.zip", 6434411, "2d3a87e289741f93349405e71c7eac8e6c15cf7a47fd79d8635d04ff863b1c79"], ["messenger-v0.1.0-alpha69", "Vellivex-Messenger-0.1.0-alpha69-universal.apk", 156258690, "8abc3a27abda7e0157bdf85ba0e2d9074b5fcd07dd93185b874a9cd7cb1e8f6a"], ["source-v0.1.0-alpha70", "V-Security-Source.zip", 6450530, "0f7f905eb1e9c48416ba4088c27128caa260ac45a47a69c28a9eaf0e745c607c"], ["messenger-v0.1.0-alpha70", "Vellivex-Messenger-0.1.0-alpha70-universal.apk", 156275074, "cd360694ed5432eaa248461fbee54737867762f8e5a105270171de89c513323e"], ["source-v0.1.0-alpha71", "V-Security-Source.zip", 6487468, "cfd89ad3e7224692f072ebc43ffdbd64ec9d7b94d4fcd6a5ad9b4157c0adb055"], ["messenger-v0.1.0-alpha71", "Vellivex-Messenger-0.1.0-alpha71-universal.apk", 156373378, "a097f45f24a51823c5c184d096db50d2f45d2b6098b88daec764822a204b655e"], ["source-v0.1.0-alpha72", "V-Security-Source.zip", 6537031, "042f4fda5935073df2efcc5da9bc1116e1669d84d3fe6e25980a792955eb7dbb"], ["messenger-v0.1.0-alpha72", "Vellivex-Messenger-0.1.0-alpha72-universal.apk", 156488066, "af4d66441bdefac4c4f1a21c466c604ce54df3ee610b3d2c90afb9756fd2fabe"]]
+              allowed=TAGS|{row[0] for row in prior}
+              require(16<=len(releases)<=18 and all(item["tag_name"] in allowed for item in releases),"Review target")
+              for row in prior:
+                  found=[r for r in releases if r["tag_name"]==row[0]]
+                  require(len(found)==1,"Previous release missing")
+                  matches(found[0],row,False)
+              return releases
+
+          def publish(spec, title, notes):
+              tag,name,size,digest = spec
+              found = [r for r in existing() if r["tag_name"] == tag]
+              require(len(found) <= 1, "Ambiguous release")
+              if found:
+                  release = found[0]
+                  if not release["draft"]:
+                      matches(release,spec,False)
+                      require(release['target_commitish']==os.environ['GITHUB_SHA'], 'Previous publication')
+                      print("Already published and verified", tag)
+                      return
+                  require(isbot(release["author"]) and release["target_commitish"] == os.environ["GITHUB_SHA"]
+                          and release["body"].strip() == notes.strip() and release["prerelease"] is True, "Other draft")
+              else:
+                  require(not run("git","ls-remote","--tags",PROJECT+".git","refs/tags/"+tag).strip(), "Tag exists")
+                  release = api("/releases",dict(tag_name=tag,name=title,body=notes,draft=True,prerelease=True,
+                                                make_latest="false",target_commitish=os.environ["GITHUB_SHA"]))
+              path = "/releases/"+str(int(release["id"]))
+              if not release["assets"]:
+                  run("gh","release","upload",tag,str(where(spec)),"--repo",REPO)
+              staged = api(path)
+              asset = matches(staged,spec,True)
+              require(staged["target_commitish"] == os.environ["GITHUB_SHA"] and staged["body"].strip() == notes.strip(), "Draft changed")
+              raw = run("gh","api","-H","Accept: application/octet-stream",BASE+"/releases/assets/"+str(int(asset["id"])))
+              verify_bytes(raw,size,digest)
+              print("Verified draft by downloading all bytes",tag,flush=True)
+              api(path,dict(draft=False,prerelease=True,make_latest="false"))
+              for attempt in range(12):
+                  live = api(path)
+                  if live.get("immutable") is True:
+                      break
+                  time.sleep(5)
+              matches(live,spec,False)
+              print("Confirmed immutable publication",live["html_url"],flush=True)
+
+
+
+          if __name__=="__main__":
+              require(REPO=="VellivexSecure/android-downloads" and os.environ["GITHUB_REPOSITORY_ID"]=="1513839886" and os.environ["GITHUB_REF"]=="refs/heads/main" and os.environ["GITHUB_ACTOR"]=="VellivexMessenger","Unexpected repository, branch or publisher")
+              mode=sys.argv[1]
+              if mode=="verify":
+                  assemble()
+              elif mode=="publish":
+                  require(api("/git/ref/heads/main")["object"]["sha"]==os.environ["GITHUB_SHA"],"The release branch has changed")
+                  for row in FILES:
+                      verify_bytes(where(row).read_bytes(),*row[2:4])
+                  for row in FILES:
+                      publish(row[:4],row[4],row[5])
+              elif mode=="public":
+                  check_live()
+                  for row in FILES:
+                      url=PROJECT+"/releases/download/"+row[0]+"/"+row[1]
+                      verify_bytes(downloaded(url),*row[2:4])
+                      print("Anonymous download verified",row[0],row[1],row[2],row[3],flush=True)
+              else:
+                  raise RuntimeError("Unexpected operation")
+          VELLIVEX
+      - name: Verify Alpha 74 package, Android v2 and v3 certificate, size, SHA-256 and source
+        run: python3 -IB verify.py verify
+      - name: Start an empty Android 15 emulator without app accounts
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          unzip -q source-v0.1.0-alpha74/V-Security-Source.zip 'v-security-suite/apps/messenger/server/*'
+          (cd v-security-suite/apps/messenger/server && python3 -B -m unittest discover -s tests -p test_sealed_mailbox.py -v 2>&1 | tee "$RUNNER_TEMP/mailbox.log")
+          grep -E 'test_unix_socket_is_private.* ok$' "$RUNNER_TEMP/mailbox.log"
+          ln -s messenger-v0.1.0-alpha73/Vellivex-Messenger-0.1.0-alpha73-universal.apk old.apk
+          ln -s messenger-v0.1.0-alpha74/Vellivex-Messenger-0.1.0-alpha74-universal.apk new.apk
+          test -c /dev/kvm
+          if [[ ! -w /dev/kvm ]]; then
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+          fi
+          image='system-images;android-35;default;x86_64'
+          sdkmanager --install 'platform-tools' 'emulator' "$image" > "$RUNNER_TEMP/sdk.log" || { tail -c 800 "$RUNNER_TEMP/sdk.log"; exit 1; }
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avd="$ANDROID_AVD_HOME/test74.avd"
+          avdmanager create avd -f -n test74 -k "$image" -d pixel_6 -p "$avd" <<<no
+          test -s "$avd/config.ini"
+          printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$avd" > "$ANDROID_AVD_HOME/test74.ini"
+          grep -Fx "path=$avd" "$ANDROID_AVD_HOME/test74.ini"
+          grep -E '^abi.type[ ]*=[ ]*x86_64' "$avd/config.ini"
+          emulator -list-avds | grep -Fx test74
+          adb start-server
+          emulator -avd test74 -no-window -gpu swiftshader -no-audio -no-boot-anim -no-snapshot -no-metrics -camera-back none -camera-front none -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          booted=false
+          for step in {1..120}; do
+            kill -0 "$pid" 2>/dev/null || break
+            if timeout 4s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | grep -qx 1; then
+              booted=true
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$booted" != true ]]; then tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; fi
+          adb shell input keyevent 82
+          adb shell wm dismiss-keyguard
+          adb shell getprop ro.build.version.release
+      - name: Install Alpha 73 then update in place to Alpha 74 and relaunch
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          pkg=com.vellivex.messenger.alpha
+          trap 'adb emu kill || true' EXIT
+          check_app() {
+            adb shell dumpsys package "$pkg" > "$RUNNER_TEMP/version.txt"
+            grep -F "versionName=0.1.0-alpha$1" "$RUNNER_TEMP/version.txt"
+            grep -F "versionCode=$1 " "$RUNNER_TEMP/version.txt"
+            adb shell am start -W -n "$pkg/com.vellivex.messenger.MainActivity" | tee "$RUNNER_TEMP/start.txt"
+            grep -F 'Status: ok' "$RUNNER_TEMP/start.txt"
+            sleep 6
+            adb shell pidof "$pkg"
+            adb shell dumpsys activity activities > "$RUNNER_TEMP/activity.txt"
+            grep -E 'ResumedActivity|topResumedActivity|mResumedActivity' "$RUNNER_TEMP/activity.txt" | grep -F "$pkg"
+            adb shell am force-stop "$pkg"
+          }
+          adb logcat -b crash -c
+          adb install old.apk
+          check_app 73
+          initial=$(adb shell pm list packages -U "$pkg")
+          test -n "$initial"
+          adb install -r new.apk
+          check_app 74
+          test "$initial" = "$(adb shell pm list packages -U "$pkg")"
+          adb emu network delay 250 | tr -d '\r' | grep -Fx OK
+          check_app 74
+          adb logcat -b crash -d > "$RUNNER_TEMP/crash.txt"
+          if grep -F "$pkg" "$RUNNER_TEMP/crash.txt"; then exit 1; fi
+          adb shell svc wifi disable
+          adb shell svc data disable
+          check_app 74
+          adb shell svc wifi enable
+          adb shell svc data enable
+          adb emu network delay none | tr -d '\r' | grep -Fx OK
+          check_app 74
+          adb get-serialno | grep -Ex 'emulator-[0-9]+'
+          adb shell getprop | tr -d '\r' | grep -E '^\[ro[.](boot|kernel)[.]qemu\]: \[1\]$'
+          adb uninstall "$pkg"
+          adb install new.apk
+          check_app 74
+          adb logcat -b crash -d > "$RUNNER_TEMP/crash-after-network.txt"
+          if grep -F "$pkg" "$RUNNER_TEMP/crash-after-network.txt"; then exit 1; fi
+          echo "In-place update, package UID, cold launch, delayed network relaunch and clean install passed"
+      - name: Publish corresponding source first and the verified universal installer second
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -IB verify.py publish
+      - name: Check immutable prereleases and download both files without signing in
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -IB verify.py public

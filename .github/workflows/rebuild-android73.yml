@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   android:
-    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger' && github.event.before == '84a712026e9fd3381b8e47c2b40745c993306f4c'
+    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger' && github.event.before == '76e9fc22bbbc4c55c956a250c42797b36f702dea'
     runs-on: ubuntu-24.04
     timeout-minutes: 48
     steps:
@@ -165,12 +165,18 @@ jobs:
               P('previous.dex').write_bytes(z.read(name))
               part=subprocess.check_output(['zstd','-q','--single-thread','--long=25','-16','--patch-from=previous.dex','-c',str(original)])
               assert subprocess.check_output(['zstd','-q','-d','--long=25','--patch-from=previous.dex','-c','-'],input=part)==original.read_bytes()
+              print('Checked',name,len(part))
               out.writestr('compiled/'+path+'.zst',part)
              else:
               out.write(original,'compiled/'+path)
            classes=app/'tmp/kotlin-classes/release'
            assert (classes/'com/vellivex/messenger/MatrixRepository.class').is_file()
-           for p in sorted(classes.rglob('*.class')):out.write(p,'classes/'+str(p.relative_to(classes)))
+           # Host-only replay exercises need the non-UI messaging and scheduling classes.
+           for p in sorted(classes.rglob('*.class')):
+            required=p.name.startswith(('Automatic','Sealed','Schedule','Outbox','MessengerSealed','MessengerProtected','MessengerSchedule','MessengerTrial','MessengerOutbox','Protected','MessengerRoom','MessengerMembership','ContactComparison','ContactKey','ChatExpiry'))
+            if not (required or p.name=='MatrixRepository.class' or (b'androidx/compose' not in p.read_bytes() and not p.name.startswith(('ComposableSingletons','MainActivity','MatrixRepository$')))):
+             continue
+            out.write(p,'classes/'+str(p.relative_to(classes)))
            for module in ('app','keyboard'):
             xml=list((root/module/'build/test-results/testReleaseUnitTest').glob('TEST-*.xml'))
             assert xml
@@ -178,7 +184,9 @@ jobs:
           assert P('verified.zip').stat().st_size < 160000000
           print('Matched the two previous builds and all fourteen components')
           CHECK
+          wc -c adjust.zst verified.zip
           xz -9 -T1 -k verified.zip
+          wc -c verified.zip.xz
           openssl cms -encrypt -binary -aes-256-gcm -in verified.zip.xz -outform DER -out build-73.cms -recip recipient.crt
           python3 -IB - <<'CHECK'
           from pathlib import Path as P
@@ -187,6 +195,7 @@ jobs:
           data=P('build-73.cms').read_bytes()
           code=base64.b64encode(data).decode()
           n=ceil(len(code)/900000)
+          print('Encrypted comparison bytes',len(data),'parts',n,flush=True)
           assert 0<n<=19
           for i in range(n):
            part=code[i*900000:(i+1)*900000]

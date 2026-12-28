@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   android:
-    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger' && github.event.before == '1380c9c94fbaa6ef231799f3c4fb70e17b9f4496'
+    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger' && github.event.before == '7bc3b4fa6505145f2458f9462bd6b83cd409adc8'
     runs-on: ubuntu-24.04
     timeout-minutes: 48
     steps:
@@ -95,6 +95,8 @@ jobs:
           avd="$ANDROID_AVD_HOME/test74.avd"
           avdmanager create avd -f -n test74 -k "$image" -d pixel_6 -p "$avd" <<<no
           test -s "$avd/config.ini"
+          sed -i '/^hw.keyboard[ ]*=/d' "$avd/config.ini"
+          echo 'hw.keyboard=yes' >> "$avd/config.ini"
           printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$avd" > "$ANDROID_AVD_HOME/test74.ini"
           grep -Fx "path=$avd" "$ANDROID_AVD_HOME/test74.ini"
           grep -E '^abi.type[ ]*=[ ]*x86_64' "$avd/config.ini"
@@ -160,7 +162,12 @@ jobs:
           run_suite extras 3 "$p.MessengerLifeExtras72DeviceTest"
           run_suite dashboard 2 "$p.MessengerLifeDeviceTest"
           run_suite search 7 "$p.MessengerChatSearchUiTest"
+          # Run the unchanged payment review twice on cleared data, including a fixed viewport.
+          adb shell settings put secure show_ime_with_hard_keyboard 0
+          run_suite ledgerfixed 3 "$p.MessengerPlayMoney73DeviceTest"
+          adb shell settings put secure show_ime_with_hard_keyboard 1
           run_suite ledger 3 "$p.MessengerPlayMoney73DeviceTest"
+          adb shell settings put secure show_ime_with_hard_keyboard 0
           run_suite continuity 4 "$p.MessengerContinuity74DeviceTest"
           run_suite rota 4 "$p.MessengerRota74DeviceTest"
           run_suite assistance 3 "$p.MessengerAssistance74DeviceTest"

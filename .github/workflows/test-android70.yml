@@ -1,0 +1,108 @@
+name: Test the Android upgrade to Alpha 70
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/test-android70.yml']
+permissions: {}
+jobs:
+  test:
+    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Verify fixed public release files and test local mailbox isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=https://github.com/VellivexSecure/android-downloads/releases/download
+          fetch() {
+            curl -qfsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 160 "$base/$1" -o "$2"
+            echo "$3  $2" | sha256sum --check -
+          }
+          fetch source-v0.1.0-alpha70/V-Security-Source.zip source.zip 0f7f905eb1e9c48416ba4088c27128caa260ac45a47a69c28a9eaf0e745c607c
+          unzip -q source.zip 'v-security-suite/apps/messenger/server/*'
+          (cd v-security-suite/apps/messenger/server && python3 -B -m unittest discover -s tests -p test_sealed_mailbox.py -v 2>&1 | tee "$RUNNER_TEMP/mailbox.log")
+          grep -E 'test_unix_socket_is_private.* ok$' "$RUNNER_TEMP/mailbox.log"
+          fetch messenger-v0.1.0-alpha69/Vellivex-Messenger-0.1.0-alpha69-universal.apk old.apk 8abc3a27abda7e0157bdf85ba0e2d9074b5fcd07dd93185b874a9cd7cb1e8f6a
+          fetch messenger-v0.1.0-alpha70/Vellivex-Messenger-0.1.0-alpha70-universal.apk new.apk cd360694ed5432eaa248461fbee54737867762f8e5a105270171de89c513323e
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          test -x "$signer"
+          for apk in old.apk new.apk; do
+            "$signer" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/cert.txt"
+            grep -Fx 'Number of signers: 1' "$RUNNER_TEMP/cert.txt"
+            grep -Fx 'Signer #1 certificate SHA-256 digest: 3aac05cadcd0cb90dff2474118586d537ce45cf177f237aa90a84a6ed3400df2' "$RUNNER_TEMP/cert.txt"
+            grep -Fx 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/cert.txt"
+            grep -Fx 'Verified using v3 scheme (APK Signature Scheme v3): true' "$RUNNER_TEMP/cert.txt"
+          done
+      - name: Start an empty Android 15 emulator without app accounts
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          test -c /dev/kvm
+          if [[ ! -w /dev/kvm ]]; then
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+          fi
+          image='system-images;android-35;default;x86_64'
+          sdkmanager --install 'platform-tools' 'emulator' "$image" > "$RUNNER_TEMP/sdk.log" || { tail -c 800 "$RUNNER_TEMP/sdk.log"; exit 1; }
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avd="$ANDROID_AVD_HOME/test70.avd"
+          avdmanager create avd -f -n test70 -k "$image" -d pixel_6 -p "$avd" <<<no
+          test -s "$avd/config.ini"
+          printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$avd" > "$ANDROID_AVD_HOME/test70.ini"
+          grep -Fx "path=$avd" "$ANDROID_AVD_HOME/test70.ini"
+          grep -E '^abi.type[ ]*=[ ]*x86_64' "$avd/config.ini"
+          emulator -list-avds | grep -Fx test70
+          adb start-server
+          emulator -avd test70 -no-window -gpu swiftshader -no-audio -no-boot-anim -no-snapshot -no-metrics -camera-back none -camera-front none -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          booted=false
+          for step in {1..120}; do
+            kill -0 "$pid" 2>/dev/null || break
+            if timeout 4s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | grep -qx 1; then
+              booted=true
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$booted" != true ]]; then tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; fi
+          adb shell input keyevent 82
+          adb shell wm dismiss-keyguard
+          adb shell getprop ro.build.version.release
+      - name: Install Alpha 69 then update in place to Alpha 70 and relaunch
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          pkg=com.vellivex.messenger.alpha
+          trap 'adb emu kill || true' EXIT
+          check_app() {
+            adb shell dumpsys package "$pkg" > "$RUNNER_TEMP/version.txt"
+            grep -F "versionName=0.1.0-alpha$1" "$RUNNER_TEMP/version.txt"
+            grep -F "versionCode=$1 " "$RUNNER_TEMP/version.txt"
+            adb shell am start -W -n "$pkg/com.vellivex.messenger.MainActivity" | tee "$RUNNER_TEMP/start.txt"
+            grep -F 'Status: ok' "$RUNNER_TEMP/start.txt"
+            sleep 6
+            adb shell pidof "$pkg"
+            adb shell dumpsys activity activities > "$RUNNER_TEMP/activity.txt"
+            grep -E 'ResumedActivity|topResumedActivity|mResumedActivity' "$RUNNER_TEMP/activity.txt" | grep -F "$pkg"
+            adb shell am force-stop "$pkg"
+          }
+          adb logcat -b crash -c
+          adb install old.apk
+          check_app 69
+          initial=$(adb shell pm list packages -U "$pkg")
+          test -n "$initial"
+          adb install -r new.apk
+          check_app 70
+          test "$initial" = "$(adb shell pm list packages -U "$pkg")"
+          adb emu network delay 250 | tr -d '\r' | grep -Fx OK
+          check_app 70
+          adb logcat -b crash -d > "$RUNNER_TEMP/crash.txt"
+          if grep -F "$pkg" "$RUNNER_TEMP/crash.txt"; then exit 1; fi
+          echo "In-place update, package UID, cold launch and delayed network relaunch passed"

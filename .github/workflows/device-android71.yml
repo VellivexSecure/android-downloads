@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   android:
-    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger' && github.event.before == 'c6e874668987b25d725fa22ff1534fb6df944250'
+    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger' && github.event.before == 'ef42a91fd96f9011ef5e3c484fcf043340c125e2'
     runs-on: ubuntu-24.04
     timeout-minutes: 48
     steps:
@@ -119,9 +119,14 @@ jobs:
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           trap 'adb emu kill || true' EXIT
           cd v-security-suite/apps/messenger/android
-          adb install -t app/build/outputs/apk/debug/app-debug.apk
-          adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          outputs=app/build/outputs/apk
+          test_apk="$outputs/androidTest/debug/app-x86_64-debug-androidTest.apk"
+          if [[ ! -s "$test_apk" ]]; then test_apk="$outputs/androidTest/debug/app-debug-androidTest.apk"; fi
+          test -s "$test_apk"
+          adb install -t "$outputs/debug/app-x86_64-debug.apk"
+          adb install -t "$test_apk"
           p=com.vellivex.messenger
+          adb shell pm list instrumentation | grep -F "$p.alpha.test/androidx.test.runner.AndroidJUnitRunner"
           adb shell svc wifi disable
           adb shell svc data disable
           adb shell settings put global window_animation_scale 0
@@ -134,7 +139,7 @@ jobs:
             names=$3
             log="$RUNNER_TEMP/suite-$group.log"
             adb shell pm clear "$p.alpha"
-            if timeout 480s adb shell am instrument -w -r -e class "$names" "$p.alpha.test/androidx.test.runner.AndroidJUnitRunner" | tee "$log" && grep -F "OK ($n tests)" "$log" && grep -F 'INSTRUMENTATION_CODE: -1' "$log" && ! grep -Eq 'INSTRUMENTATION_STATUS_CODE: -[0-9]' "$log"; then
+            if timeout 480s adb shell am instrument -w -r -e disableAnalytics true -e class "$names" "$p.alpha.test/androidx.test.runner.AndroidJUnitRunner" | tee "$log" && grep -F "OK ($n tests)" "$log" && grep -F 'INSTRUMENTATION_CODE: -1' "$log" && ! grep -Eq 'INSTRUMENTATION_STATUS_CODE: -[0-9]' "$log"; then
                 echo "Passed $n tests in $group"
             else
                 echo "::error::Review the $group device results"

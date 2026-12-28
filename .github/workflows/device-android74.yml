@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   android:
-    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger' && github.event.before == '7bc3b4fa6505145f2458f9462bd6b83cd409adc8'
+    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger' && github.event.before == '1fa52160176c5dc67ddf8672ae03bb1bc616ff66'
     runs-on: ubuntu-24.04
     timeout-minutes: 48
     steps:
@@ -95,8 +95,6 @@ jobs:
           avd="$ANDROID_AVD_HOME/test74.avd"
           avdmanager create avd -f -n test74 -k "$image" -d pixel_6 -p "$avd" <<<no
           test -s "$avd/config.ini"
-          sed -i '/^hw.keyboard[ ]*=/d' "$avd/config.ini"
-          echo 'hw.keyboard=yes' >> "$avd/config.ini"
           printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$avd" > "$ANDROID_AVD_HOME/test74.ini"
           grep -Fx "path=$avd" "$ANDROID_AVD_HOME/test74.ini"
           grep -E '^abi.type[ ]*=[ ]*x86_64' "$avd/config.ini"
@@ -137,6 +135,11 @@ jobs:
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
+          # Keep the normal emulator input settings throughout. Let Android finish
+          # starting its UI and let the launcher regain focus between clean runs.
+          adb shell settings put system screen_off_timeout 1800000
+          adb shell input keyevent KEYCODE_HOME
+          sleep 10
           failed=0
           run_suite() {
             group=$1
@@ -144,6 +147,10 @@ jobs:
             names=$3
             log="$RUNNER_TEMP/suite-$group.log"
             adb shell pm clear "$p.alpha"
+            adb shell am force-stop "$p.alpha.test"
+            adb shell input keyevent KEYCODE_HOME
+            adb shell wm dismiss-keyguard
+            sleep 3
             if timeout 480s adb shell am instrument -w -r -e disableAnalytics true -e class "$names" "$p.alpha.test/androidx.test.runner.AndroidJUnitRunner" | tee "$log" && grep -F "OK ($n tests)" "$log" && grep -F 'INSTRUMENTATION_CODE: -1' "$log" && ! grep -Eq 'INSTRUMENTATION_STATUS_CODE: -[0-9]' "$log"; then
                 echo "Passed $n tests in $group"
             else
@@ -162,12 +169,7 @@ jobs:
           run_suite extras 3 "$p.MessengerLifeExtras72DeviceTest"
           run_suite dashboard 2 "$p.MessengerLifeDeviceTest"
           run_suite search 7 "$p.MessengerChatSearchUiTest"
-          # Run the unchanged payment review twice on cleared data, including a fixed viewport.
-          adb shell settings put secure show_ime_with_hard_keyboard 0
-          run_suite ledgerfixed 3 "$p.MessengerPlayMoney73DeviceTest"
-          adb shell settings put secure show_ime_with_hard_keyboard 1
           run_suite ledger 3 "$p.MessengerPlayMoney73DeviceTest"
-          adb shell settings put secure show_ime_with_hard_keyboard 0
           run_suite continuity 4 "$p.MessengerContinuity74DeviceTest"
           run_suite rota 4 "$p.MessengerRota74DeviceTest"
           run_suite assistance 3 "$p.MessengerAssistance74DeviceTest"

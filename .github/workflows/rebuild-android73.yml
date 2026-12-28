@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   android:
-    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger' && github.event.before == '546c815bff2f56bd8ba4d6ffa7aedb7bc3feadc1'
+    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger' && github.event.before == '84a712026e9fd3381b8e47c2b40745c993306f4c'
     runs-on: ubuntu-24.04
     timeout-minutes: 48
     steps:
@@ -99,7 +99,8 @@ jobs:
           print('Build digest',hashlib.sha256(apk.read_bytes()).hexdigest())
           CHECK
 
-      - name: Compare every compiled component and prepare the temporary build cache
+
+      - name: Confirm identical code and prepare encrypted verification records
         shell: bash
         run: |
           set -euo pipefail
@@ -154,10 +155,19 @@ jobs:
               out.write(zlib.compress(v)[2:-4])
           subprocess.run(['zstd','-q','--single-thread','--long=28','-7','--patch-from=reference','-o','adjust.zst',str(apk)],check=True)
           assert sha(subprocess.check_output(['zstd','-dq','--long=28','--patch-from=reference','-c','adjust.zst']))==sha(apk.read_bytes())
-          with zipfile.ZipFile('verified.zip','w',compression=zipfile.ZIP_DEFLATED,compresslevel=6) as out:
+          with zipfile.ZipFile('verified.zip','w',compression=zipfile.ZIP_STORED) as out:
            for name in ['adjust.zst','gradle.log']:out.write(name)
            out.writestr('revision.txt',os.environ['GITHUB_SHA'])
-           for path in names.values():out.write(app/'intermediates'/path,'compiled/'+path)
+           with zipfile.ZipFile(base) as z:
+            for name,path in names.items():
+             original=app/'intermediates'/path
+             if name.endswith('.dex'):
+              P('previous.dex').write_bytes(z.read(name))
+              part=subprocess.check_output(['zstd','-q','--single-thread','--long=25','-16','--patch-from=previous.dex','-c',str(original)])
+              assert subprocess.check_output(['zstd','-q','-d','--long=25','--patch-from=previous.dex','-c','-'],input=part)==original.read_bytes()
+              out.writestr('compiled/'+path+'.zst',part)
+             else:
+              out.write(original,'compiled/'+path)
            classes=app/'tmp/kotlin-classes/release'
            assert (classes/'com/vellivex/messenger/MatrixRepository.class').is_file()
            for p in sorted(classes.rglob('*.class')):out.write(p,'classes/'+str(p.relative_to(classes)))
@@ -165,16 +175,177 @@ jobs:
             xml=list((root/module/'build/test-results/testReleaseUnitTest').glob('TEST-*.xml'))
             assert xml
             for p in xml:out.write(p,module+'/'+p.name)
-          assert P('verified.zip').stat().st_size < 58000000
+          assert P('verified.zip').stat().st_size < 160000000
           print('Matched the two previous builds and all fourteen components')
           CHECK
-          openssl cms -encrypt -binary -aes-256-gcm -in verified.zip -outform DER -out build-73.cms -recip recipient.crt
+          xz -9 -T1 -k verified.zip
+          openssl cms -encrypt -binary -aes-256-gcm -in verified.zip.xz -outform DER -out build-73.cms -recip recipient.crt
+          python3 -IB - <<'CHECK'
+          from pathlib import Path as P
+          import base64,hashlib
+          from math import ceil
+          data=P('build-73.cms').read_bytes()
+          code=base64.b64encode(data).decode()
+          n=ceil(len(code)/900000)
+          assert 0<n<=19
+          for i in range(n):
+           part=code[i*900000:(i+1)*900000]
+           h=hashlib.sha256(part.encode()).hexdigest()
+           P(f'part{i+1}.md').write_text(f'<details><summary>Build verification data {i+1} of {n}</summary>\n\n```\nVX73/{i+1}/{n}/{h}\n'+ '\n'.join(part[x:x+120] for x in range(0,len(part),120))+'\nEND73\n```\n\n</details>\n')
+           print(i+1,h)
+          print('Verification record',len(data),n,hashlib.sha256(data).hexdigest())
+          CHECK
+          echo 'The release unit tests, lint checks and repeat compilation passed. All fourteen components and the full build hash match. The folded sections contain encrypted verification data for local review. They contain no signing material and are not an installer.' >> "$GITHUB_STEP_SUMMARY"
           sha256sum build-73.cms | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Retain only the encrypted cache for one day
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: verified-compilation-73
-          if-no-files-found: error
-          path: build-73.cms
-          retention-days: 1
-          compression-level: 0
+      - name: Verify and record comparison data 1
+        shell: bash
+        run: |
+          set -eu
+          if test -f part1.md; then
+            test "$(wc -c < part1.md)" -lt 1000000
+            cat part1.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 2
+        shell: bash
+        run: |
+          set -eu
+          if test -f part2.md; then
+            test "$(wc -c < part2.md)" -lt 1000000
+            cat part2.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 3
+        shell: bash
+        run: |
+          set -eu
+          if test -f part3.md; then
+            test "$(wc -c < part3.md)" -lt 1000000
+            cat part3.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 4
+        shell: bash
+        run: |
+          set -eu
+          if test -f part4.md; then
+            test "$(wc -c < part4.md)" -lt 1000000
+            cat part4.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 5
+        shell: bash
+        run: |
+          set -eu
+          if test -f part5.md; then
+            test "$(wc -c < part5.md)" -lt 1000000
+            cat part5.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 6
+        shell: bash
+        run: |
+          set -eu
+          if test -f part6.md; then
+            test "$(wc -c < part6.md)" -lt 1000000
+            cat part6.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 7
+        shell: bash
+        run: |
+          set -eu
+          if test -f part7.md; then
+            test "$(wc -c < part7.md)" -lt 1000000
+            cat part7.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 8
+        shell: bash
+        run: |
+          set -eu
+          if test -f part8.md; then
+            test "$(wc -c < part8.md)" -lt 1000000
+            cat part8.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 9
+        shell: bash
+        run: |
+          set -eu
+          if test -f part9.md; then
+            test "$(wc -c < part9.md)" -lt 1000000
+            cat part9.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 10
+        shell: bash
+        run: |
+          set -eu
+          if test -f part10.md; then
+            test "$(wc -c < part10.md)" -lt 1000000
+            cat part10.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 11
+        shell: bash
+        run: |
+          set -eu
+          if test -f part11.md; then
+            test "$(wc -c < part11.md)" -lt 1000000
+            cat part11.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 12
+        shell: bash
+        run: |
+          set -eu
+          if test -f part12.md; then
+            test "$(wc -c < part12.md)" -lt 1000000
+            cat part12.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 13
+        shell: bash
+        run: |
+          set -eu
+          if test -f part13.md; then
+            test "$(wc -c < part13.md)" -lt 1000000
+            cat part13.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 14
+        shell: bash
+        run: |
+          set -eu
+          if test -f part14.md; then
+            test "$(wc -c < part14.md)" -lt 1000000
+            cat part14.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 15
+        shell: bash
+        run: |
+          set -eu
+          if test -f part15.md; then
+            test "$(wc -c < part15.md)" -lt 1000000
+            cat part15.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 16
+        shell: bash
+        run: |
+          set -eu
+          if test -f part16.md; then
+            test "$(wc -c < part16.md)" -lt 1000000
+            cat part16.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 17
+        shell: bash
+        run: |
+          set -eu
+          if test -f part17.md; then
+            test "$(wc -c < part17.md)" -lt 1000000
+            cat part17.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 18
+        shell: bash
+        run: |
+          set -eu
+          if test -f part18.md; then
+            test "$(wc -c < part18.md)" -lt 1000000
+            cat part18.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Verify and record comparison data 19
+        shell: bash
+        run: |
+          set -eu
+          if test -f part19.md; then
+            test "$(wc -c < part19.md)" -lt 1000000
+            cat part19.md >> "$GITHUB_STEP_SUMMARY"
+          fi

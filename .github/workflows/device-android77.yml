@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   android:
-    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger' && github.event.before == '2f653ccca62ad24f5d485808d9e4a3e1369a7a83'
+    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger' && github.event.before == '95d9d25859a86d0ec5ebd695571d03a47da4f9b4'
     runs-on: ubuntu-24.04
     timeout-minutes: 48
     steps:
@@ -63,7 +63,7 @@ jobs:
                       P('matrix.aar').write_bytes(aar)
                       z.extractall()
               print('Verified Alpha 77 source and dependency',hashlib.sha256(source).hexdigest(),hashlib.sha256(aar).hexdigest(),flush=True)
-          materialize('2f653ccca62ad24f5d485808d9e4a3e1369a7a83')
+          materialize('95d9d25859a86d0ec5ebd695571d03a47da4f9b4')
           CHECK
           export JAVA_HOME="$JAVA_HOME_21_X64"
           echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
@@ -175,7 +175,9 @@ jobs:
             adb shell input keyevent KEYCODE_HOME
             adb shell wm dismiss-keyguard
             sleep 3
-            if timeout 480s adb shell am instrument -w -r -e disableAnalytics true -e class "$names" "$p.alpha.test/androidx.test.runner.AndroidJUnitRunner" | tee "$log" && grep -F "OK ($n tests)" "$log" && grep -F 'INSTRUMENTATION_CODE: -1' "$log" && ! grep -Eq 'INSTRUMENTATION_STATUS_CODE: -[0-9]' "$log"; then
+            label=tests
+            if [ "$n" = 1 ]; then label=test; fi
+            if timeout 480s adb shell am instrument -w -r -e disableAnalytics true -e class "$names" "$p.alpha.test/androidx.test.runner.AndroidJUnitRunner" | tee "$log" && grep -F "OK ($n $label)" "$log" && grep -F 'INSTRUMENTATION_CODE: -1' "$log" && ! grep -Eq 'INSTRUMENTATION_STATUS_CODE: -[0-9]' "$log"; then
                 echo "Passed $n tests in $group"
             else
                 echo "::error::Review the $group device results"

@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   android:
-    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger' && github.event.before == 'b3532752d094be7d9c12e5e6747265e323fd21c8'
+    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger' && github.event.before == 'bd9506995b173c4e9769c3d7fe0f786fe4992b16'
     runs-on: ubuntu-24.04
     timeout-minutes: 48
     steps:
@@ -47,11 +47,11 @@ jobs:
               parts=[fetch('check75-'+str(i)+'.txt','9ff87478cd093fe9dad6e620aa4f4dab8946796b') for i in range(1,5)]
               body=check(base64.b64decode(b''.join(parts),validate=True),'212a35f2efa70d369645230e0d44e3d197c75b39d1b25d399b062928a7528e42')
               length,=struct.unpack('>I',body[:4])
-              change=check(base64.b64decode(fetch('source78.txt',ref),validate=True),'8002e617cb7990af5a0e5901737d45c518cdcf6a0d7c085077b9511fb53c6818')
+              change=check(base64.b64decode(fetch('source78.txt',ref),validate=True),'b656de7991ba89e6e179ab8f4a5e03bbc6083383223039d2c0ab24b5818755c3')
               archive=P('base77.zip')
               if not local:archive.write_bytes(download(host+'source-v0.1.0-alpha77/V-Security-Source.zip'))
               check(archive.read_bytes(),'c3e8c511e202c48fa0b96306578bdfff0cb56ceae4d5ff930b041151f80db4a4')
-              source=check(subprocess.check_output(['zstd','-dq','--long=24','--patch-from=base77.zip','-c','-'],input=change),'38ec338441435d50da8e66e17ff45ef4160b1595d3af5bafc96bd6ccaf4abdaf')
+              source=check(subprocess.check_output(['zstd','-dq','--long=24','--patch-from=base77.zip','-c','-'],input=change),'5ffe8e0ae8d2220b928885ae2749361cb8eb147f186245618cf939e69fc270cd')
               apk='Vellivex-Messenger-0.1.0-alpha75-universal.apk'
               old=check(P('release75.apk').read_bytes() if local else download(host+'messenger-v0.1.0-alpha75/'+apk),'62cfb41edd0f6cfbc0fe24963523f39e01ebc6969f64faedf3aabf58dddd7ed3')
               with zipfile.ZipFile(io.BytesIO(old)) as z:
@@ -63,7 +63,7 @@ jobs:
                       P('matrix.aar').write_bytes(aar)
                       z.extractall()
               print('Verified Alpha 78 source and dependency',hashlib.sha256(source).hexdigest(),hashlib.sha256(aar).hexdigest(),flush=True)
-          materialize('b3532752d094be7d9c12e5e6747265e323fd21c8')
+          materialize('bd9506995b173c4e9769c3d7fe0f786fe4992b16')
           CHECK
           export JAVA_HOME="$JAVA_HOME_21_X64"
           echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"

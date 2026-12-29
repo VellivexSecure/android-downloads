@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   android:
-    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger' && github.event.before == '9936e049bb8e8cc20cd64c296094f0b8a320465d'
+    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger' && github.event.before == 'd5e0b452fa962709e102e66813fff088a52d42eb'
     runs-on: ubuntu-24.04
     timeout-minutes: 48
     steps:
@@ -63,7 +63,7 @@ jobs:
                       P('matrix.aar').write_bytes(aar)
                       z.extractall()
               print('Verified Alpha 76 source and dependency',hashlib.sha256(source).hexdigest(),hashlib.sha256(aar).hexdigest(),flush=True)
-          materialize('9936e049bb8e8cc20cd64c296094f0b8a320465d')
+          materialize('d5e0b452fa962709e102e66813fff088a52d42eb')
           CHECK
           export JAVA_HOME="$JAVA_HOME_21_X64"
           echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
@@ -127,13 +127,27 @@ jobs:
           test_apk="$outputs/androidTest/debug/app-x86_64-debug-androidTest.apk"
           if [[ ! -s "$test_apk" ]]; then test_apk="$outputs/androidTest/debug/app-debug-androidTest.apk"; fi
           test -s "$test_apk"
-          adb shell cmd connectivity airplane-mode enable
+          # Switch Wi-Fi off before airplane mode so the system need not remember
+          # an earlier enabled state. Wait for the network services to settle.
           adb shell svc wifi disable
-          if adb shell service check phone | grep -F 'phone: found';then adb shell svc data disable;fi
-          sleep 6
-          test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
-          test "$(adb shell settings get global wifi_on | tr -d '\r')" = 0
-          adb shell dumpsys connectivity | grep -F 'Active default network: none'
+          if adb shell service check phone | grep -F 'phone: found'; then adb shell svc data disable;fi
+          sleep 3
+          adb shell cmd connectivity airplane-mode enable
+          offline=false
+          for attempt in {1..20};do
+            adb shell svc wifi disable
+            sleep 2
+            air=$(adb shell settings get global airplane_mode_on | tr -d '\r')
+            wifi=$(adb shell settings get global wifi_on | tr -d '\r')
+            state=$(adb shell cmd wifi status | tr -d '\r' | sed -n '1p')
+            net=$(adb shell dumpsys connectivity | tr -d '\r' | grep -F 'Active default network:' || true)
+            echo "Airplane=$air Wi-Fi=$wifi $state $net"
+            if [[ "$air" = 1 && ( "$wifi" = 0 || "$wifi" = 3 ) ]] && grep -Eiq '^Wi-?fi is disabled' <<< "$state" && grep -Eq '^[[:space:]]*Active default network: none[[:space:]]*$' <<< "$net";then
+              offline=true
+              break
+            fi
+          done
+          test "$offline" = true
           adb install -t "$outputs/debug/app-x86_64-debug.apk"
           adb install -t "$test_apk"
           p=com.vellivex.messenger

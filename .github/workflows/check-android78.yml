@@ -1,0 +1,230 @@
+name: Check Messenger Alpha 78 on Android
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/check-android78.yml']
+permissions: {}
+jobs:
+  android:
+    if: github.repository == 'VellivexSecure/android-downloads' && github.event.repository.id == 1513839886 && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == 'VellivexMessenger' && github.event.before == 'bb010cfb9126047f0ad667f691caf1b157c27490'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 48
+    steps:
+      - name: Restore verified public source and matching Android SDK inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -IB - <<'CHECK'
+          from pathlib import Path as P
+          import base64,io,hashlib,subprocess,zipfile,struct,zlib
+          def check(data,digest):
+              if hashlib.sha256(data).hexdigest()!=digest: raise ValueError('Checksum mismatch')
+              return data
+          def download(url):
+              return subprocess.check_output(['curl','-qfsSL','--proto','=https','--proto-redir','=https','--max-time','170','--retry','3',url])
+          def apply(encoded,apk):
+              out=bytearray()
+              f=io.BytesIO(encoded)
+              while f.tell()<len(encoded):
+                  size,=struct.unpack('>I',f.read(4))
+                  value=f.read(size)
+                  if size!=len(value) or not value:raise ValueError('Truncated input')
+                  kind,raw=value[0:1],value[1:]
+                  if kind==b'0':
+                      out.extend(raw)
+                      continue
+                  if kind==b'2':raw=apply(raw,apk)
+                  elif kind==b'3':raw=apk.read(raw.decode())
+                  elif kind!=b'1':raise ValueError('Unexpected field')
+                  out.extend(zlib.compress(raw)[2:-4])
+              return out
+          def materialize(ref,local=False):
+              repo='VellivexSecure/android-downloads/'
+              host='https://github.com/'+repo+'releases/download/'
+              def fetch(name,rev):
+                  url='https://raw.githubusercontent.com/'+repo+rev+'/.github/releases/'+name
+                  return b''.join((P(name).read_bytes() if local else download(url)).split())
+              parts=[fetch('check75-'+str(i)+'.txt','9ff87478cd093fe9dad6e620aa4f4dab8946796b') for i in range(1,5)]
+              body=check(base64.b64decode(b''.join(parts),validate=True),'212a35f2efa70d369645230e0d44e3d197c75b39d1b25d399b062928a7528e42')
+              length,=struct.unpack('>I',body[:4])
+              change=check(base64.b64decode(fetch('source78.txt',ref),validate=True),'8002e617cb7990af5a0e5901737d45c518cdcf6a0d7c085077b9511fb53c6818')
+              archive=P('base77.zip')
+              if not local:archive.write_bytes(download(host+'source-v0.1.0-alpha77/V-Security-Source.zip'))
+              check(archive.read_bytes(),'c3e8c511e202c48fa0b96306578bdfff0cb56ceae4d5ff930b041151f80db4a4')
+              source=check(subprocess.check_output(['zstd','-dq','--long=24','--patch-from=base77.zip','-c','-'],input=change),'38ec338441435d50da8e66e17ff45ef4160b1595d3af5bafc96bd6ccaf4abdaf')
+              apk='Vellivex-Messenger-0.1.0-alpha75-universal.apk'
+              old=check(P('release75.apk').read_bytes() if local else download(host+'messenger-v0.1.0-alpha75/'+apk),'62cfb41edd0f6cfbc0fe24963523f39e01ebc6969f64faedf3aabf58dddd7ed3')
+              with zipfile.ZipFile(io.BytesIO(old)) as z:
+                  aar=check(apply(subprocess.check_output(['zstd','-dq','-c','-'],input=body[4+length:]),z),'695ec434368b942d63b9e366cf2463abb2a16f36446324394b24e0b4c79df6f1')
+              with zipfile.ZipFile(io.BytesIO(source)) as z, zipfile.ZipFile(archive) as base:
+                  if len(z.namelist())!=1693 or len(set(z.namelist()))!=1693 or z.testzip() or any(not n.startswith('v-security-suite/') or '..' in n.split('/') for n in z.namelist()):raise ValueError('Unexpected source paths')
+                  if not set(base.namelist())<=set(z.namelist()) or len([n for n in z.namelist() if n not in base.namelist() or z.read(n)!=base.read(n)])!=84:raise ValueError('Delta mismatch')
+                  if not local:
+                      P('matrix.aar').write_bytes(aar)
+                      z.extractall()
+              print('Verified Alpha 78 source and dependency',hashlib.sha256(source).hexdigest(),hashlib.sha256(aar).hexdigest(),flush=True)
+          materialize('bb010cfb9126047f0ad667f691caf1b157c27490')
+          CHECK
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platform-tools' 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0'
+          install -D -m 0644 v-security-suite/apps/messenger/scripts/ci-maven-central.gradle "$HOME/.gradle/init.d/vellivex.gradle"
+      - name: Confirm private mailbox isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd v-security-suite/apps/messenger/server
+          python3 -B -m unittest discover -s tests -p test_sealed_mailbox.py -v 2>&1 | tee "$RUNNER_TEMP/mailbox.log"
+          grep -E 'test_unix_socket_is_private.* ok$' "$RUNNER_TEMP/mailbox.log"
+      - name: Compile production inputs, run release unit tests and lint, and assemble both architectures
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd v-security-suite/apps/messenger/android
+          bash gradlew --no-daemon --console=plain "-PmatrixSdkAar=$GITHUB_WORKSPACE/matrix.aar" -PmessengerUniversalApk=true -PmessengerProductionServerUrl=https://messenger.vellivex.com :app:testReleaseUnitTest :keyboard:testReleaseUnitTest :app:lintVitalRelease :app:assembleRelease
+          python3 -IB - <<'CHECK' | tee "$RUNNER_TEMP/hashes"
+          from pathlib import Path
+          import xml.etree.ElementTree as E, zipfile,hashlib
+          for module in ['app','keyboard']:
+              tests=[E.parse(f).getroot() for f in Path(module+'/build/test-results/testReleaseUnitTest').glob('TEST-*.xml')]
+              count=sum(int(x.get('tests')) for x in tests)
+              if count!=(1425 if module=='app' else 6) or any(int(x.get(a)) for x in tests for a in ('errors','failures','skipped')): raise ValueError('Incomplete test run')
+              print(module,count,'passed')
+          apk=Path('app/build/outputs/apk/release/app-release-unsigned.apk')
+          with zipfile.ZipFile(apk) as z:
+              for n in z.namelist():
+                  if n.endswith('.dex') or n.endswith('.so') or n=='assets/messenger-call/client.js':print(n,hashlib.sha256(z.read(n)).hexdigest())
+          digest=hashlib.sha256(apk.read_bytes()).hexdigest()
+          print('Build digest',digest)
+          if digest!='b7332e3cee955bae84d68826b8930b00bbadb85765828d1e04aec86d311bc454':raise ValueError('Compare complete unsigned outputs before proceeding')
+          CHECK
+          {
+            echo '### Android verification'
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/hashes"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Build isolated Android instrumentation tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd v-security-suite/apps/messenger/android
+          bash gradlew --no-daemon --console=plain "-PmatrixSdkAar=$GITHUB_WORKSPACE/matrix.aar" :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Start an empty Android 14 emulator without app accounts
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          test -c /dev/kvm
+          if [[ ! -w /dev/kvm ]]; then
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+          fi
+          image='system-images;android-34;default;x86_64'
+          sdkmanager --install 'platform-tools' 'emulator' "$image" > "$RUNNER_TEMP/sdk.log" || { tail -c 800 "$RUNNER_TEMP/sdk.log"; exit 1; }
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avd="$ANDROID_AVD_HOME/test76.avd"
+          avdmanager create avd -f -n test76 -k "$image" -d pixel_6 -p "$avd" <<<no
+          test -s "$avd/config.ini"
+          printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-34\n' "$avd" > "$ANDROID_AVD_HOME/test76.ini"
+          grep -Fx "path=$avd" "$ANDROID_AVD_HOME/test76.ini"
+          grep -E '^abi.type[ ]*=[ ]*x86_64' "$avd/config.ini"
+          emulator -list-avds | grep -Fx test76
+          adb start-server
+          emulator -avd test76 -no-window -gpu swiftshader -no-audio -no-boot-anim -no-snapshot -no-metrics -camera-back none -camera-front none -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          booted=false
+          for step in {1..120}; do
+            kill -0 "$pid" 2>/dev/null || break
+            if timeout 4s adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | grep -qx 1; then
+              booted=true
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$booted" != true ]]; then tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; fi
+          adb shell input keyevent 82
+          adb shell wm dismiss-keyguard
+          adb shell getprop ro.build.version.release
+      - name: Check reopened identity holds, session isolation and scheduled storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          trap 'adb emu kill || true' EXIT
+          cd v-security-suite/apps/messenger/android
+          outputs=app/build/outputs/apk
+          test_apk="$outputs/androidTest/debug/app-x86_64-debug-androidTest.apk"
+          if [[ ! -s "$test_apk" ]]; then test_apk="$outputs/androidTest/debug/app-debug-androidTest.apk"; fi
+          test -s "$test_apk"
+          # Switch Wi-Fi off before airplane mode so the system need not remember
+          # an earlier enabled state. Wait for the network services to settle.
+          adb shell svc wifi disable
+          if adb shell service check phone | grep -F 'phone: found'; then adb shell svc data disable;fi
+          sleep 3
+          adb shell cmd connectivity airplane-mode enable
+          offline=false
+          for attempt in {1..20};do
+            adb shell svc wifi disable
+            sleep 2
+            air=$(adb shell settings get global airplane_mode_on | tr -d '\r')
+            wifi=$(adb shell settings get global wifi_on | tr -d '\r')
+            state=$(adb shell cmd wifi status | tr -d '\r' | sed -n '1p')
+            net=$(adb shell dumpsys connectivity | tr -d '\r' | grep -F 'Active default network:' || true)
+            echo "Airplane=$air Wi-Fi=$wifi $state $net"
+            if [[ "$air" = 1 && ( "$wifi" = 0 || "$wifi" = 3 ) ]] && grep -Eiq '^Wi-?fi is disabled' <<< "$state" && grep -Eq '^[[:space:]]*Active default network: none[[:space:]]*$' <<< "$net";then
+              offline=true
+              break
+            fi
+          done
+          test "$offline" = true
+          adb install -t "$outputs/debug/app-x86_64-debug.apk"
+          adb install -t "$test_apk"
+          p=com.vellivex.messenger
+          adb shell pm list instrumentation | grep -F "$p.alpha.test/androidx.test.runner.AndroidJUnitRunner"
+          adb shell am instrument -w -r -e disableAnalytics true -e class "$p.MessengerAutomaticHistoryDeviceTest,$p.MessengerScheduledStorageTest" "$p.alpha.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/device.log"
+          grep -F 'OK (3 tests)' "$RUNNER_TEMP/device.log"
+          grep -F 'keyHistoryHoldSurvivesReopenAndRejectsLateCleanWrites' "$RUNNER_TEMP/device.log"
+          grep -F 'encryptedScheduledStateIsDeviceSessionBoundAndClearsWithSignOut' "$RUNNER_TEMP/device.log"
+          grep -F 'INSTRUMENTATION_CODE: -1' "$RUNNER_TEMP/device.log"
+
+          run76(){
+           local task=$1 phase=$2
+           local log="$RUNNER_TEMP/handoff-$phase.log"
+           adb shell am instrument -w -r -e disableAnalytics true -e handoff76 "$task" -e class "$p.MessengerHandoff76DeviceTest" "$p.alpha.test/androidx.test.runner.AndroidJUnitRunner" | tee "$log"
+           grep -E 'OK [(]1 tests?[)]' "$log"
+           grep -F 'INSTRUMENTATION_CODE: -1' "$log"
+          }
+          adb shell pm clear "$p.alpha" | grep -F Success
+          run76 source export
+          for part in chat plan work marker; do
+           adb exec-out run-as "$p.alpha" cat "files/offline76-$part" > "$RUNNER_TEMP/$part.synthetic"
+           test -s "$RUNNER_TEMP/$part.synthetic"
+          done
+          test "$(wc -c < "$RUNNER_TEMP/chat.synthetic")" -gt 1100137
+          test "$(wc -c < "$RUNNER_TEMP/marker.synthetic")" -eq 36
+          adb uninstall "$p.alpha.test" | grep -F Success
+          adb uninstall "$p.alpha" | grep -F Success
+          adb install -t "$outputs/debug/app-x86_64-debug.apk" | grep -F Success
+          adb install -t "$test_apk" | grep -F Success
+          for part in chat plan work marker;do
+           adb shell -T run-as "$p.alpha" sh -c "'mkdir -p files && test ! -f files/offline76-$part && cat > files/offline76-$part'" < "$RUNNER_TEMP/$part.synthetic"
+           adb exec-out run-as "$p.alpha" cat "files/offline76-$part" |cmp - "$RUNNER_TEMP/$part.synthetic"
+          done
+          run76 target import
+          adb shell pm clear "$p.alpha" | grep -F Success
+          for phase in first second check clear final; do
+            adb shell am force-stop "$p.alpha"
+            log="$RUNNER_TEMP/slots-$phase.log"
+            timeout 150s adb shell am instrument -w -r -e disableAnalytics true -e slot78 "$phase" -e class "$p.MessengerSlots78DeviceTest" "$p.alpha.test/androidx.test.runner.AndroidJUnitRunner" | tee "$log"
+            grep -F 'OK (1 test)' "$log"
+            grep -F 'INSTRUMENTATION_CODE: -1' "$log"
+            if grep -Eq 'INSTRUMENTATION_STATUS_CODE: -[0-9]' "$log"; then exit 1; fi
+          done
+          adb shell pm clear "$p.alpha" | grep -F Success
